@@ -1,0 +1,22 @@
+# Copyright 2023-2025 Hugo Osvaldo Barrera
+#
+# SPDX-License-Identifier: ISC
+
+image: alpine/edge
+packages:
+  - cargo
+  - cargo-deny
+  - rust
+  - rustfmt
+  - rust-clippy
+  - rsync
+environment:
+  CARGO_TERM_COLOR: always
+triggers:
+  - action: email
+    condition: failure
+    to: Hugo Osvaldo Barrera <hugo@whynothugo.nl>
+tasks:
+  - check: |
+      cd vstorage
+      make check
