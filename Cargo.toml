@@ -20,7 +20,7 @@ futures-util = "0.3.28"
 http = "1"
 http-body-util = "0.1.0"
 hyper = { version = "1", features = ["http1", "client"] }
-hyper-rustls = "0.26.0"
+hyper-rustls = { version = "0.27.0", default-features = false, features = ["ring", "http1", "native-tokio", "tls12", "rustls-native-certs"] }
 hyper-util = { version = "0.1.1", features = ["client", "client-legacy", "http1"] }
 libdav = { version = "0.9.1" }
 log = "0.4.17"
