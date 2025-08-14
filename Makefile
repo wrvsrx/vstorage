@@ -5,3 +5,4 @@ check:
 	cargo clippy --all-targets --all
 	cargo test --workspace  # includes examples and doctests
 	cargo doc  # fails on broken links
+	cargo-deny check
