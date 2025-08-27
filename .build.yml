@@ -10,6 +10,9 @@ packages:
   - rustfmt
   - rust-clippy
   - rsync
+sources:
+  - https://git.sr.ht/~whynothugo/libdav
+  - https://git.sr.ht/~whynothugo/vstorage
 environment:
   CARGO_TERM_COLOR: always
 triggers:
