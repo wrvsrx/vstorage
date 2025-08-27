@@ -37,7 +37,7 @@ pub const ICS_FIELDS_TO_IGNORE: &[&str] = &[
     "LAST-MODIFIED",
 ];
 
-/// A storage is the highest level abstraction where items can be stored. It can be a remote CalDav
+/// A storage is the highest level abstraction where items can be stored. It can be a remote CalDAV
 /// account, a local filesystem, etc.
 ///
 /// Each storage may contain one or more **collections** (e.g.: calendars or address books).
