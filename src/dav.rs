@@ -94,6 +94,9 @@ impl From<libdav::dav::WebDavError> for Error {
             WebDavError::BadStatusCode(StatusCode::FORBIDDEN) => {
                 Error::new(ErrorKind::AccessDenied, value)
             }
+            WebDavError::PreconditionFailed(precondition) => {
+                Error::new(ErrorKind::PreconditionFailed, precondition)
+            }
             err => Error::new(ErrorKind::Uncategorised, err), // TODO
         }
     }
