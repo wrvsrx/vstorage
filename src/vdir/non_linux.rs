@@ -39,7 +39,7 @@ impl VdirMonitor {
 }
 
 impl StorageMonitor for VdirMonitor {
-    fn next_event(&mut self) -> BoxFuture<Event> {
+    fn next_event(&mut self) -> BoxFuture<'_, Event> {
         Box::pin(async {
             self.timer.tick().await;
             Event::General

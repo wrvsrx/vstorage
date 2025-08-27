@@ -38,7 +38,7 @@ pub trait StorageMonitor: Send {
     /// This method MUST be cancel safe. If the returned future is dropped before completion, the
     /// next call MUST return the following event without dropping any events.
     // TODO: backends might return more than one event at a time, so this should return a Vec<Event>
-    fn next_event(&mut self) -> BoxFuture<Event>;
+    fn next_event(&mut self) -> BoxFuture<'_, Event>;
 }
 
 /// Event yielded when monitoring a storage.
@@ -97,7 +97,7 @@ impl IntervalMonitor {
 }
 
 impl StorageMonitor for IntervalMonitor {
-    fn next_event(&mut self) -> BoxFuture<Event> {
+    fn next_event(&mut self) -> BoxFuture<'_, Event> {
         Box::pin(async {
             self.timer.tick().await;
             debug!("Interval timer ticked");

@@ -78,7 +78,7 @@ fn init_inotify(path: &Utf8Path) -> Result<EventStream<Vec<u8>>> {
 }
 
 impl StorageMonitor for VdirMonitor {
-    fn next_event(&mut self) -> BoxFuture<Event> {
+    fn next_event(&mut self) -> BoxFuture<'_, Event> {
         Box::pin(async {
             loop {
                 // TODO: It should be possible to disable the timer.

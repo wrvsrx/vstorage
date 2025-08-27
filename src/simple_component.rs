@@ -52,7 +52,7 @@ impl<'a> Component<'a> {
     }
 
     /// Parse a component from a raw string input.
-    pub(crate) fn parse(input: &str) -> Result<Component, ComponentError> {
+    pub(crate) fn parse(input: &str) -> Result<Component<'_>, ComponentError> {
         let mut stack = Vec::new();
         let mut current: Option<Component> = None;
 
