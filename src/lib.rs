@@ -118,6 +118,7 @@ pub mod calendar;
 pub mod carddav;
 mod dav;
 pub mod disco;
+pub mod hash;
 #[cfg(feature = "jmap")]
 pub mod jmap;
 pub mod readonly;

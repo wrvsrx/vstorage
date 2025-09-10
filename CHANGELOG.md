@@ -2,6 +2,11 @@
 
 ## v0.3.1
 
+- **BREAKING**: Fully normalise items when hashing for comparison. Treat fields
+  or properties which are out of order as the same. Normalise property names to
+  uppercase for comparing. This results in different hashes. This may produce
+  more false positives for conflicts on the first run after an upgrade,
+  especially for the WebCal storage.
 - Fix Linux Vdir watcher always forcing a full re-scan.
 - Fix Linux Vdir watcher not immediately picking up changes for items.
 
