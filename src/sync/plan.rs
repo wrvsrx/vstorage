@@ -832,7 +832,7 @@ async fn items_for_collection(
     side: Side,
     mapping_uid: Option<MappingUid>,
 ) -> Result<Vec<ItemState>, PlanError> {
-    debug!("Resolving state for collection: {}.", collection);
+    debug!("Resolving state for collection: {collection}.");
     let mut items = Vec::new();
 
     let prefetched = if let Some(status) = status {
