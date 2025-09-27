@@ -9,7 +9,8 @@ authors = ["Hugo Osvaldo Barrera <hugo@whynothugo.nl>"]
 edition = "2021"
 description = "Common API for various icalendar/vcard storages."
 readme = "README.md"
-homepage = "https://sr.ht/~whynothugo/vstorage/"
+homepage = "https://sr.ht/~whynothugo/pimsync/"
+repository = "https://git.sr.ht/~whynothugo/vstorage"
 keywords = ["vdir", "filesystem", "icalendar", "caldav"]
 license = "EUPL-1.2"
 
