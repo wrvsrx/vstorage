@@ -15,10 +15,12 @@ keywords = ["vdir", "filesystem", "icalendar", "caldav"]
 license = "EUPL-1.2"
 
 [features]
+jmap = ["dep:calcard", "dep:libjmap", "dep:serde_json"]
 webcal_test = [] # webcal tests which use remove server.
 
 [dependencies]
 async-trait = "0.1.64"
+calcard = { version = "0.2.0", features = ["jmap"], optional = true }
 camino = { version = "1.1.6" }
 futures-util = "0.3.28"
 http = "1"
@@ -27,9 +29,11 @@ hyper = { version = "1", features = ["http1", "client"] }
 hyper-rustls = { version = "0.27.0", default-features = false, features = ["ring", "http1", "native-tokio", "tls12", "rustls-native-certs"] }
 hyper-util = { version = "0.1.1", features = ["client", "client-legacy", "http1"] }
 libdav = { version = "0.9.4", path = "../libdav" }
+libjmap = { version = "0.1.0", path = "../libjmap", optional = true }
 log = "0.4.17"
 rand = "0.8.5"
 rustix = { version = "0.38.10", features = ["fs"] }
+serde_json = { version = "1.0", optional = true }
 sha2 = "0.10.2"
 sqlite = "0.32.0"
 thiserror = "1.0.37"
