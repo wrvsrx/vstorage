@@ -45,11 +45,11 @@ pub enum PlanError {
     Storage(#[from] crate::Error),
 
     /// Error occurred reading the status database.
-    #[error("Error querying status database: {0}")]
+    #[error("Querying status database: {0}")]
     StatusDb(#[from] StatusError),
 
     /// Error querying status database for stale mappings.
-    #[error("Error finding stale mappings: {0}")]
+    #[error("Finding stale mappings: {0}")]
     FindStaleMappings(#[from] FindStaleMappingsError),
 }
 

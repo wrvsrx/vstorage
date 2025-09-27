@@ -15,7 +15,7 @@ use crate::{
 #[derive(thiserror::Error, Debug)]
 pub enum StatusError {
     /// Error interacting with sqlite backed.
-    #[error("Error interacting with sqlite backend: {0}")]
+    #[error("Interacting with sqlite backend: {0}")]
     Sqlite(#[from] sqlite::Error),
     /// An update query did not affect any rows.
     ///
@@ -23,7 +23,7 @@ pub enum StatusError {
     #[error("UPDATE did no affect any rows")]
     NoUpdate,
     /// Could not create parent directories for the status database.
-    #[error("Could not create parent directories")]
+    #[error("Creating parent directories")]
     ParentDirs(#[source] std::io::Error),
     /// Database returned a hash that is not valid.
     ///
