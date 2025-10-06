@@ -10,7 +10,7 @@ use libdav::{dav::WebDavClient, CalDavClient};
 use tower_http::auth::AddAuthorization;
 use vstorage::{
     base::{CreateItemOptions, FetchedItem, Storage},
-    caldav::CalDavStorage,
+    caldav::{CalDavStorage, CollectionIdSegment},
     vdir::VdirStorage,
     ItemKind,
 };
@@ -32,7 +32,9 @@ async fn create_caldav_from_env() -> Arc<dyn Storage> {
     let caldav = CalDavClient::bootstrap_via_service_discovery(webdav)
         .await
         .unwrap();
-    let storage = CalDavStorage::new(caldav).await.unwrap();
+    let storage = CalDavStorage::new(caldav, CollectionIdSegment::Last)
+        .await
+        .unwrap();
     Arc::from(storage)
 }
 

@@ -16,6 +16,16 @@ use crate::{
     CollectionId, CollectionIdError, Error, ErrorKind, Result,
 };
 
+/// Which segment of a collection's URL should be used for collection ids.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum CollectionIdSegment {
+    /// Use the last segment as a collection id.
+    #[default]
+    Last,
+    /// Use the second last segment as a collection id.
+    SecondLast,
+}
+
 /// Generate a path for a collection expected to have id `id`.
 pub(crate) fn path_for_collection_in_home_set(home_set: &Uri, id: &str) -> String {
     // TODO: can be simplified with: https://github.com/hyperium/http/pull/623
@@ -46,14 +56,34 @@ pub(crate) fn collection_href_for_item(item_href: &str) -> Result<&str> {
     Ok(collection_href)
 }
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum CollectionIdForHrefError {
+    #[error(transparent)]
+    CollectionIdError(CollectionIdError),
+    #[error("missing path segment in href")]
+    MissingSegment,
+}
+
 /// Returns the last path component.
 #[inline]
-pub(crate) fn collection_id_for_href(href: &str) -> Result<CollectionId, CollectionIdError> {
-    href.trim_matches('/') // Remove any trailing slashes.
-        .rsplit('/')
-        .next()
-        .expect("rsplit always returns at least one item")
-        .parse()
+pub(crate) fn collection_id_for_href(
+    href: &str,
+    collection_id_segment: CollectionIdSegment,
+) -> Result<CollectionId, CollectionIdForHrefError> {
+    let mut rsplit = href
+        .trim_matches('/') // Remove any trailing slashes.
+        .rsplit('/');
+    match collection_id_segment {
+        CollectionIdSegment::Last => rsplit
+            .next()
+            .expect("rsplit always returns at least one item")
+            .parse(),
+        CollectionIdSegment::SecondLast => rsplit
+            .nth(1)
+            .ok_or(CollectionIdForHrefError::MissingSegment)?
+            .parse(),
+    }
+    .map_err(CollectionIdForHrefError::CollectionIdError)
 }
 
 pub(crate) fn parse_list_items(response: Vec<ListedResource>) -> Result<Vec<ItemVersion>> {

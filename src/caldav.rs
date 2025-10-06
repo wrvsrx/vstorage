@@ -25,6 +25,8 @@ use crate::dav::{
 use crate::disco::{DiscoveredCollection, Discovery};
 use crate::{CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result};
 
+pub use crate::dav::CollectionIdSegment;
+
 impl<C> CalDavStorage<C>
 where
     C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
@@ -36,7 +38,10 @@ where
     /// # Errors
     ///
     /// If there are errors discovering the CalDAV server.
-    pub async fn new(client: CalDavClient<C>) -> Result<CalDavStorage<C>> {
+    pub async fn new(
+        client: CalDavClient<C>,
+        calendar_id_segment: CollectionIdSegment,
+    ) -> Result<CalDavStorage<C>> {
         let principal = client
             .find_current_user_principal()
             .await
@@ -50,6 +55,7 @@ where
         Ok(CalDavStorage {
             client,
             calendar_home_set,
+            calendar_id_segment,
         })
     }
 }
@@ -65,6 +71,7 @@ where
 {
     client: CalDavClient<C>,
     calendar_home_set: Vec<Uri>,
+    calendar_id_segment: CollectionIdSegment,
 }
 
 #[async_trait]
@@ -101,7 +108,7 @@ where
         collections
             .into_iter()
             .map(|collection| {
-                collection_id_for_href(&collection.href)
+                collection_id_for_href(&collection.href, self.calendar_id_segment)
                     .map_err(|e| Error::new(ErrorKind::InvalidData, e))
                     .map(|id| DiscoveredCollection::new(collection.href, id))
             })
