@@ -343,7 +343,7 @@ where
         } else {
             Err(Error::new(
                 ErrorKind::PreconditionFailed,
-                "calendar home set not found in caldav server",
+                "address book home set not found in caldav server",
             ))
         }
     }
