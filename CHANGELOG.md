@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2.1
+
+- Fix wrong `Content-Type` header when updating contacts via CardDAV.
+
 ## v0.2.0
 
 - Improve handling of failed preconditions.
