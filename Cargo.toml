@@ -16,6 +16,7 @@ license = "EUPL-1.2"
 
 [features]
 jmap = ["dep:calcard", "dep:libjmap", "dep:serde_json"]
+jmap_test = ["jmap"] # jmap tests which require Cyrus.
 webcal_test = [] # webcal tests which use remove server.
 
 [dependencies]

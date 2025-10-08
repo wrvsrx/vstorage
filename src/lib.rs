@@ -31,6 +31,8 @@
 //!   each item is an individual event or todo in a calendar.
 //! - [`CardDavStorage`]: a CardDAV server, where each collection is an individual address book, and
 //!   each item is an individual contact card.
+//! - `JmapStorage`: *(optional, requires `jmap` feature)* a JMAP server, where each collection is
+//!   an individual address book, and each item is an individual contact card.
 //! - [`ReadOnlyStorage`]: wraps around another `Storage` instance, returning an error of kind
 //!   [`ErrorKind::ReadOnly`] for any write operation.
 //! - [`VdirStorage`] a local directory, where each collection is a directory and each
@@ -98,6 +100,8 @@ pub mod calendar;
 pub mod carddav;
 mod dav;
 pub mod disco;
+#[cfg(feature = "jmap")]
+pub mod jmap;
 pub mod readonly;
 mod simple_component;
 pub mod sync;
@@ -387,7 +391,7 @@ impl FromStr for CollectionId {
 }
 
 /// Kind of items allowed inside this vdir.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ItemKind {
     AddressBook,
     Calendar,
