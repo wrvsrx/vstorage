@@ -28,7 +28,7 @@ use crate::{
     base::{Collection, CreateItemOptions, FetchedItem, Item, ItemVersion, Property, Storage},
     calendar::CalendarProperty,
     disco::{DiscoveredCollection, Discovery},
-    jmap::cache::{CachedChangeStatus, StateChanges},
+    jmap::cache::StateChanges,
     CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
 };
 
@@ -147,12 +147,7 @@ where
                 info!(
                     "State cache hit for object_id={object_id}, from_state={old_state}, status={status:?}"
                 );
-                let jmap_status = match status {
-                    CachedChangeStatus::NotChanged => ChangeStatus::NotChanged,
-                    CachedChangeStatus::Changed => ChangeStatus::Changed,
-                    CachedChangeStatus::Deleted => ChangeStatus::Deleted,
-                };
-                return Ok((jmap_status, latest_state.to_string()));
+                return Ok((status, latest_state.to_string()));
             }
             // else: latest_state should always return Some(_).
         }

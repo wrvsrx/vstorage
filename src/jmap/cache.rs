@@ -10,6 +10,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use libjmap::ChangeStatus;
+
 /// Changes that occurred in a state transition.
 #[derive(Debug, Clone, Default)]
 pub struct StateChanges {
@@ -58,18 +60,6 @@ pub struct StateNode {
     pub changes: StateChanges,
 }
 
-/// Status of an item between two states.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// TODO: use libjmap::ChangeStatus intead
-pub enum CachedChangeStatus {
-    /// Item was not changed between the states.
-    NotChanged,
-    /// Item was modified between the states.
-    Changed,
-    /// Item was deleted between the states.
-    Deleted,
-}
-
 /// Cache tracking JMAP state transitions and changes.
 #[derive(Debug, Default)]
 pub struct StateCache {
@@ -89,11 +79,11 @@ impl StateCache {
     ///
     /// Returns `Some(status)` if we can determine the status from cached data,
     /// or `None` if either state is not in the cache or there's no path between them.
-    pub fn query_changes(&self, from_state: &str, item_id: &str) -> Option<CachedChangeStatus> {
+    pub fn query_changes(&self, from_state: &str, item_id: &str) -> Option<ChangeStatus> {
         let to_state = self.latest_state.as_ref()?;
 
         if from_state == to_state {
-            return Some(CachedChangeStatus::NotChanged);
+            return Some(ChangeStatus::NotChanged);
         }
 
         // Traverse from current state back to from_state.
@@ -123,13 +113,13 @@ impl StateCache {
 
         // Determine status based on accumulated changes (note: order is important here!).
         if accumulated_changes.destroyed.contains(item_id) {
-            Some(CachedChangeStatus::Deleted)
+            Some(ChangeStatus::Deleted)
         } else if accumulated_changes.updated.contains(item_id)
             || accumulated_changes.created.contains(item_id)
         {
-            Some(CachedChangeStatus::Changed)
+            Some(ChangeStatus::Changed)
         } else {
-            Some(CachedChangeStatus::NotChanged)
+            Some(ChangeStatus::NotChanged)
         }
     }
 
@@ -171,6 +161,8 @@ impl StateCache {
 
 #[cfg(test)]
 mod tests {
+    use libjmap::ChangeStatus;
+
     use super::*;
 
     #[test]
@@ -190,11 +182,11 @@ mod tests {
         assert_eq!(cache.latest_state(), Some("state2"));
         assert_eq!(
             cache.query_changes("state1", "item1"),
-            Some(CachedChangeStatus::Changed)
+            Some(ChangeStatus::Changed)
         );
         assert_eq!(
             cache.query_changes("state1", "item2"),
-            Some(CachedChangeStatus::NotChanged)
+            Some(ChangeStatus::NotChanged)
         );
     }
 
@@ -228,38 +220,38 @@ mod tests {
         // From state1 to state4: item1 was updated then destroyed.
         assert_eq!(
             cache.query_changes("state1", "item1"),
-            Some(CachedChangeStatus::Deleted)
+            Some(ChangeStatus::Deleted)
         );
 
         // From state1 to state4: item2 was created.
         assert_eq!(
             cache.query_changes("state1", "item2"),
-            Some(CachedChangeStatus::Changed)
+            Some(ChangeStatus::Changed)
         );
 
         // From state2 to state4: item1 was destroyed.
         assert_eq!(
             cache.query_changes("state2", "item1"),
-            Some(CachedChangeStatus::Deleted)
+            Some(ChangeStatus::Deleted)
         );
 
         // From state2 to state4: item2 was created.
         assert_eq!(
             cache.query_changes("state2", "item2"),
-            Some(CachedChangeStatus::Changed)
+            Some(ChangeStatus::Changed)
         );
 
         // From state2 to state4: item1 (from state2, before it was updated) should show as deleted
         // because the update happened in state1->state2 transition.
         assert_eq!(
             cache.query_changes("state2", "item1"),
-            Some(CachedChangeStatus::Deleted)
+            Some(ChangeStatus::Deleted)
         );
 
         // From state1 to state4: item3 (never touched) should be NotChanged.
         assert_eq!(
             cache.query_changes("state1", "item3"),
-            Some(CachedChangeStatus::NotChanged)
+            Some(ChangeStatus::NotChanged)
         );
     }
 
@@ -276,7 +268,7 @@ mod tests {
         // Querying from current state to itself should return NotChanged.
         assert_eq!(
             cache.query_changes("state2", "item1"),
-            Some(CachedChangeStatus::NotChanged)
+            Some(ChangeStatus::NotChanged)
         );
     }
 }
