@@ -355,6 +355,7 @@ where
 }
 
 #[cfg(test)]
+#[cfg(feature = "webcal_test")]
 mod test {
     use http::Uri;
     use hyper_rustls::HttpsConnectorBuilder;
@@ -362,11 +363,9 @@ mod test {
 
     use crate::{base::Storage, webcal::WebCalStorage};
 
-    // FIXME: only run this test with a dedicated flag for networked test.
     // FIXME: use a webcal link hosted by me.
     // TODO: these are just validation tests and not suitable as a keeper.
     #[tokio::test]
-    #[ignore = "uses internet resource"]
     async fn test_dummy() {
         let connector = HttpsConnectorBuilder::new()
             .with_native_roots()
