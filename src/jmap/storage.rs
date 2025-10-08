@@ -18,7 +18,7 @@ use calcard::{icalendar::ICalendar, jscalendar::JSCalendar};
 use http::{Request, Response};
 use hyper::body::Incoming;
 use libjmap::{calendar::Calendar, ChangeStatus, JmapClient};
-use log::{info, trace};
+use log::{debug, info, trace};
 use serde_json::Value;
 use tokio::sync::Mutex;
 use tower::Service;
@@ -210,6 +210,7 @@ where
             .get_collections::<Calendar>()
             .await
             .map_err(|err| Error::new(ErrorKind::Io, err))?; // TODO: check ErrorKind
+        debug!("Discovered {} collections.", calendars.len());
 
         let collections = calendars
             .into_iter()
