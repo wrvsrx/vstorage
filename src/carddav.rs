@@ -281,7 +281,7 @@ where
                 href,
                 item.as_str().as_bytes().to_vec(),
                 etag.as_str(),
-                mime_types::CALENDAR,
+                mime_types::ADDRESSBOOK,
             )
             .await?;
         if let Some(etag) = raw_etag {
