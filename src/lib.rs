@@ -97,8 +97,18 @@
 //! This pattern allows extending builders with new initialisation parameters without introducing
 //! backwards-incompatible changes. It also allows keeping a reference to a would-be Storage
 //! without performing the I/O which might be necessary to initialise it.
+//!
+//! # Re-exports
+//!
+//! This library re-exports `libdav` and `libjmap` (if JMAP is enabled). Prefer using the
+//! re-exported reference instead of using libdav directly to avoid having to track matching
+//! releases.
 
 use std::{backtrace::Backtrace, str::FromStr, sync::Arc};
+
+pub use libdav;
+#[cfg(feature = "jmap")]
+pub use libjmap;
 
 pub mod addressbook;
 mod atomic;
