@@ -4,7 +4,7 @@
 
 [package]
 name = "vstorage"
-version = "0.2.1"
+version = "0.2.2"
 authors = ["Hugo Osvaldo Barrera <hugo@whynothugo.nl>"]
 edition = "2024"
 description = "Common API for various icalendar/vcard storages."
