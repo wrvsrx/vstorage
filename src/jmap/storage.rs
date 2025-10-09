@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use calcard::{icalendar::ICalendar, jscalendar::JSCalendar};
 use http::{Request, Response};
 use hyper::body::Incoming;
-use libjmap::{ChangeStatus, JmapClient, calendar::Calendar};
+use libjmap::{ChangeStatus, ChangesResponse, JmapClient, calendar::Calendar};
 use log::{debug, info, trace};
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -131,10 +131,10 @@ where
     /// Check if an item has changed since a given state.
     ///
     /// First check the state cache to see if we can determine the change status without
-    /// making a network request. On cache miss, it falls back to calling `changed_since`
-    /// and populates the cache with the result.
+    /// making a network request. On cache miss, it falls back to querying the server for
+    /// changes and populates the cache with all results.
     ///
-    /// Returns whether an item has changed and the latest known state for it.
+    /// Returns whether the specified item has changed and the latest known state.
     async fn cached_changed_since(
         client: &JmapClient<C>,
         cache: &mut StateCache,
@@ -154,21 +154,39 @@ where
 
         // Cache miss.
         info!("State cache miss for object_id={object_id}, from_state={old_state}");
-        let (status, new_state) = client
-            .changed_since::<Calendar>(object_id, old_state)
-            .await
-            .map_err(|err| Error::new(ErrorKind::Io, err))?;
 
-        // Populate cache with the result.
-        let changes = match status {
-            ChangeStatus::NotChanged => StateChanges::new(),
-            ChangeStatus::Changed => StateChanges::updated(object_id.to_string()),
-            ChangeStatus::Deleted => StateChanges::destroyed(object_id.to_string()),
-        };
+        let mut current_state = old_state.to_string();
+        loop {
+            let changes_response = client
+                .changes::<Calendar>(&current_state, Some(500))
+                .await
+                .map_err(|err| Error::new(ErrorKind::Io, err))?;
 
-        cache.add_transition(old_state.to_string(), new_state.clone(), changes);
+            let ChangesResponse {
+                new_state,
+                has_more_changes,
+                created,
+                updated,
+                destroyed,
+                ..
+            } = changes_response;
 
-        Ok((status, new_state))
+            // Build and store StateChanges from the response.
+            let mut changes = StateChanges::new();
+            changes.created.extend(created);
+            changes.updated.extend(updated);
+            changes.destroyed.extend(destroyed);
+            cache.add_transition(current_state.clone(), new_state.clone(), changes);
+
+            if !has_more_changes {
+                let status = cache
+                    .query_changes(old_state, object_id)
+                    .expect("Cache should have the status after populating from changes");
+                return Ok((status, new_state));
+            }
+
+            current_state = new_state;
+        }
     }
 }
 
