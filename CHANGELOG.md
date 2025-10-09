@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.3.0
+
+- Use builder pattern for contracting Storage instances. This allows adding new
+  optional construction parameter in future without having to introduce
+  backwards incompatible API changes.
+- Fix caching bug in JMAP which could lead to ignoring state transitions.
+- Enable JMAP by default.
+- Re-export the `libdav` and `libjmap` modules. Using these re-exports is
+  recommended in order to track compatible dependency versions.
+
 ## v0.2.2
 
 - Update dependencies.
