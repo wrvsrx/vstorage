@@ -24,6 +24,37 @@ use crate::{
     simple_component::Component,
 };
 
+/// Builder for [`WebCalStorage`].
+pub struct WebCalStorageBuilder<C>
+where
+    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + Clone + 'static,
+    C::Error: std::error::Error + Send + Sync,
+    C::Future: Send + Sync,
+{
+    http_client: C,
+    url: Uri,
+    collection_id: CollectionId,
+}
+
+impl<C> WebCalStorageBuilder<C>
+where
+    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + Clone + 'static,
+    C::Error: std::error::Error + Send + Sync,
+    C::Future: Send + Sync,
+{
+    /// Build the storage instance.
+    ///
+    /// This method is synchronous as no I/O operations are required.
+    #[must_use]
+    pub fn build(self) -> WebCalStorage<C> {
+        WebCalStorage {
+            url: self.url,
+            collection_id: self.collection_id,
+            http_client: self.http_client,
+        }
+    }
+}
+
 /// A storage which exposes items in remote icalendar resource.
 ///
 /// A webcal storage contains exactly one collection, which contains all the entires found in the
@@ -61,18 +92,18 @@ where
     C::Error: std::error::Error + Send + Sync,
     C::Future: Send + Sync,
 {
-    /// Build a new `Storage` instance.
-    ///
-    /// # Errors
-    ///
-    /// If there are errors discovering the CardDAV server.
-    // TODO: take custom client as input.
-    pub fn new(http_client: C, url: Uri, collection_id: CollectionId) -> Result<WebCalStorage<C>> {
-        Ok(WebCalStorage {
+    /// Create a builder for this storage type.
+    #[must_use]
+    pub fn builder(
+        http_client: C,
+        url: Uri,
+        collection_id: CollectionId,
+    ) -> WebCalStorageBuilder<C> {
+        WebCalStorageBuilder {
+            http_client,
             url,
             collection_id,
-            http_client,
-        })
+        }
     }
 
     /// Helper method to fetch a URL and return its body as a String.
@@ -374,12 +405,12 @@ mod test {
             .enable_http1()
             .build();
         let client = Client::builder(TokioExecutor::new()).build(connector);
-        let storage = WebCalStorage::new(
+        let storage = WebCalStorage::builder(
             client,
             Uri::try_from("https://www.officeholidays.com/ics/netherlands").unwrap(),
             "holidays".parse().unwrap(),
         )
-        .unwrap();
+        .build();
         storage.check().await.unwrap();
         let collection = "holidays";
         let discovery = &storage.discover_collections().await.unwrap();

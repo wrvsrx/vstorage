@@ -50,7 +50,7 @@ fn minimal_icalendar(summary: &str) -> anyhow::Result<String> {
 /// Create a storage with three calendars each one with a single event.
 async fn create_populated_storage(path: Utf8PathBuf) -> Arc<dyn Storage> {
     create_dir(&path).unwrap();
-    let storage = VdirStorage::new(path, "ics".into(), ItemKind::Calendar);
+    let storage = VdirStorage::builder(path, ItemKind::Calendar).build();
 
     let first = storage.create_collection("first-calendar").await.unwrap();
     let item = &minimal_icalendar("First calendar event one")
@@ -101,7 +101,7 @@ async fn create_populated_storage(path: Utf8PathBuf) -> Arc<dyn Storage> {
 
 fn create_empty_storage(path: Utf8PathBuf) -> Arc<dyn Storage> {
     create_dir(&path).unwrap();
-    let storage = VdirStorage::new(path, "ics".into(), ItemKind::Calendar);
+    let storage = VdirStorage::builder(path, ItemKind::Calendar).build();
     Arc::new(storage)
 }
 
@@ -255,8 +255,8 @@ async fn sync_deletion_from_a() {
     let path_b = temporary_path();
     create_dir(&path_a).unwrap();
     create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::new(path_a, "ics".into(), ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::new(path_b, "ics".into(), ItemKind::Calendar));
+    let storage_a = Arc::new(VdirStorage::builder(path_a, ItemKind::Calendar).build());
+    let storage_b = Arc::new(VdirStorage::builder(path_b, ItemKind::Calendar).build());
 
     storage_a.create_collection("my-calendar").await.unwrap();
     storage_b.create_collection("my-calendar").await.unwrap();
@@ -306,8 +306,8 @@ async fn sync_deletion_from_b() {
     let path_b = temporary_path();
     create_dir(&path_a).unwrap();
     create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::new(path_a, "ics".into(), ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::new(path_b, "ics".into(), ItemKind::Calendar));
+    let storage_a = Arc::new(VdirStorage::builder(path_a, ItemKind::Calendar).build());
+    let storage_b = Arc::new(VdirStorage::builder(path_b, ItemKind::Calendar).build());
 
     storage_a.create_collection("my-calendar").await.unwrap();
     storage_b.create_collection("my-calendar").await.unwrap();
@@ -357,8 +357,8 @@ async fn sync_creation_from_a() {
     let path_b = temporary_path();
     create_dir(&path_a).unwrap();
     create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::new(path_a, "ics".into(), ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::new(path_b, "ics".into(), ItemKind::Calendar));
+    let storage_a = Arc::new(VdirStorage::builder(path_a, ItemKind::Calendar).build());
+    let storage_b = Arc::new(VdirStorage::builder(path_b, ItemKind::Calendar).build());
 
     storage_a.create_collection("my-calendar").await.unwrap();
     let item = &minimal_icalendar("First calendar event one")
@@ -390,8 +390,8 @@ async fn sync_creation_from_b() {
     let path_b = temporary_path();
     create_dir(&path_a).unwrap();
     create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::new(path_a, "ics".into(), ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::new(path_b, "ics".into(), ItemKind::Calendar));
+    let storage_a = Arc::new(VdirStorage::builder(path_a, ItemKind::Calendar).build());
+    let storage_b = Arc::new(VdirStorage::builder(path_b, ItemKind::Calendar).build());
 
     storage_b.create_collection("my-calendar").await.unwrap();
     let item = &minimal_icalendar("First calendar event one")
@@ -423,8 +423,8 @@ async fn empty_on_empty_skip() {
     let path_b = temporary_path();
     create_dir(&path_a).unwrap();
     create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::new(path_a, "ics".into(), ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::new(path_b, "ics".into(), ItemKind::Calendar));
+    let storage_a = Arc::new(VdirStorage::builder(path_a, ItemKind::Calendar).build());
+    let storage_b = Arc::new(VdirStorage::builder(path_b, ItemKind::Calendar).build());
 
     let first = storage_a.create_collection("first-calendar").await.unwrap();
     let item = &minimal_icalendar("First calendar event one")
@@ -460,8 +460,8 @@ async fn empty_on_empty_sync() {
     let path_b = temporary_path();
     create_dir(&path_a).unwrap();
     create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::new(path_a, "ics".into(), ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::new(path_b, "ics".into(), ItemKind::Calendar));
+    let storage_a = Arc::new(VdirStorage::builder(path_a, ItemKind::Calendar).build());
+    let storage_b = Arc::new(VdirStorage::builder(path_b, ItemKind::Calendar).build());
 
     let first = storage_a.create_collection("first-calendar").await.unwrap();
     let item = &minimal_icalendar("First calendar event one")
@@ -506,8 +506,8 @@ async fn empty_on_delete_skip() {
     let path_b = temporary_path();
     create_dir(&path_a).unwrap();
     create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::new(path_a, "ics".into(), ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::new(path_b, "ics".into(), ItemKind::Calendar));
+    let storage_a = Arc::new(VdirStorage::builder(path_a, ItemKind::Calendar).build());
+    let storage_b = Arc::new(VdirStorage::builder(path_b, ItemKind::Calendar).build());
 
     let first = storage_a.create_collection("first-calendar").await.unwrap();
 
@@ -533,8 +533,8 @@ async fn empty_on_delete_sync() {
     let path_b = temporary_path();
     create_dir(&path_a).unwrap();
     create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::new(path_a, "ics".into(), ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::new(path_b, "ics".into(), ItemKind::Calendar));
+    let storage_a = Arc::new(VdirStorage::builder(path_a, ItemKind::Calendar).build());
+    let storage_b = Arc::new(VdirStorage::builder(path_b, ItemKind::Calendar).build());
 
     let first = storage_a.create_collection("first-calendar").await.unwrap();
 

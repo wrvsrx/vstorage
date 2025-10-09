@@ -44,14 +44,9 @@ async fn main() {
         .enable_http1()
         .build();
     let http_client = HyperClient::builder(TokioExecutor::new()).build(connector);
-    let webcal = WebCalStorage::new(http_client, url, "holidays_nl".parse().unwrap())
-        .expect("can create webcal storage");
+    let webcal = WebCalStorage::builder(http_client, url, "holidays_nl".parse().unwrap()).build();
     let webcal = Arc::from(webcal);
-    let fs = Arc::new(VdirStorage::new(
-        path,
-        String::from("ics"),
-        ItemKind::Calendar,
-    ));
+    let fs = Arc::new(VdirStorage::builder(path, ItemKind::Calendar).build());
 
     let webcal_collection = "holidays_nl";
     let fs_collection = fs

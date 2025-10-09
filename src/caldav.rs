@@ -27,36 +27,73 @@ use crate::{CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result};
 
 pub use crate::dav::CollectionIdSegment;
 
+/// Builder for [`CalDavStorage`].
+pub struct CalDavStorageBuilder<C>
+where
+    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
+    C::Error: std::error::Error + Send + Sync,
+    C::Future: Send + Sync,
+{
+    client: CalDavClient<C>,
+    collection_id_segment: CollectionIdSegment,
+}
+
+impl<C> CalDavStorageBuilder<C>
+where
+    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
+    C::Error: std::error::Error + Send + Sync,
+    C::Future: Send + Sync,
+{
+    /// Set the collection ID segment strategy.
+    ///
+    /// Specifies which segment of a collection's URL path should be used as the collection id.
+    #[must_use]
+    pub fn with_collection_id_segment(mut self, segment: CollectionIdSegment) -> Self {
+        self.collection_id_segment = segment;
+        self
+    }
+
+    /// Build the storage instance.
+    ///
+    /// This method performs discovery operations to find the principal and calendar home set.
+    ///
+    /// # Errors
+    ///
+    /// If there are errors discovering the CalDAV server.
+    pub async fn build(self) -> Result<CalDavStorage<C>> {
+        let principal = self
+            .client
+            .find_current_user_principal()
+            .await
+            .map_err(|e| Error::new(ErrorKind::Io, e))?
+            .ok_or_else(|| Error::new(ErrorKind::Unavailable, "no user principal found"))?;
+        let calendar_home_set = self
+            .client
+            .find_calendar_home_set(&principal)
+            .await
+            .map_err(|e| Error::new(ErrorKind::Io, e))?;
+
+        Ok(CalDavStorage {
+            client: self.client,
+            calendar_home_set,
+            calendar_id_segment: self.collection_id_segment,
+        })
+    }
+}
+
 impl<C> CalDavStorage<C>
 where
     C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
     C::Error: std::error::Error + Send + Sync,
     C::Future: Send + Sync,
 {
-    /// Build a new `Storage` instance.
-    ///
-    /// # Errors
-    ///
-    /// If there are errors discovering the CalDAV server.
-    pub async fn new(
-        client: CalDavClient<C>,
-        calendar_id_segment: CollectionIdSegment,
-    ) -> Result<CalDavStorage<C>> {
-        let principal = client
-            .find_current_user_principal()
-            .await
-            .map_err(|e| Error::new(ErrorKind::Io, e))?
-            .ok_or_else(|| Error::new(ErrorKind::Unavailable, "no user principal found"))?;
-        let calendar_home_set = client
-            .find_calendar_home_set(&principal)
-            .await
-            .map_err(|e| Error::new(ErrorKind::Io, e))?;
-
-        Ok(CalDavStorage {
+    /// Create a new builder for this storage type.
+    #[must_use]
+    pub fn builder(client: CalDavClient<C>) -> CalDavStorageBuilder<C> {
+        CalDavStorageBuilder {
             client,
-            calendar_home_set,
-            calendar_id_segment,
-        })
+            collection_id_segment: CollectionIdSegment::default(),
+        }
     }
 }
 

@@ -89,6 +89,14 @@
 //!
 //! An `Etag` is a value that changes whenever an item has changed in a collection. It is inspired
 //! on the HTTP header with the same name (used extensively in WebDAV). See [`Etag`].
+//!
+//! # Storage builders
+//!
+//! Storages all use a `Builder` type for instantiation. The builder takes the minimal set of
+//! mandatory arguments, while other constructor argument may be passed via associated functions.
+//! This pattern allows extending builders with new initialisation parameters without introducing
+//! backwards-incompatible changes. It also allows keeping a reference to a would-be Storage
+//! without performing the I/O which might be necessary to initialise it.
 
 use std::{backtrace::Backtrace, str::FromStr, sync::Arc};
 

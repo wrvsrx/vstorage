@@ -27,36 +27,73 @@ use crate::{CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result};
 
 pub use crate::dav::CollectionIdSegment;
 
+/// Builder for [`CardDavStorage`].
+pub struct CardDavStorageBuilder<C>
+where
+    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
+    C::Error: std::error::Error + Send + Sync,
+    C::Future: Send + Sync,
+{
+    client: CardDavClient<C>,
+    collection_id_segment: CollectionIdSegment,
+}
+
+impl<C> CardDavStorageBuilder<C>
+where
+    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
+    C::Error: std::error::Error + Send + Sync,
+    C::Future: Send + Sync,
+{
+    /// Set the collection ID segment strategy.
+    ///
+    /// Specifies which segment of a collection's URL path should be used as the collection id.
+    #[must_use]
+    pub fn with_collection_id_segment(mut self, segment: CollectionIdSegment) -> Self {
+        self.collection_id_segment = segment;
+        self
+    }
+
+    /// Build the storage instance.
+    ///
+    /// This method performs discovery operations to find the principal and address book home set.
+    ///
+    /// # Errors
+    ///
+    /// If there are errors discovering the CardDAV server.
+    pub async fn build(self) -> Result<CardDavStorage<C>> {
+        let principal = self
+            .client
+            .find_current_user_principal()
+            .await
+            .map_err(|e| Error::new(ErrorKind::Io, e))?
+            .ok_or_else(|| Error::new(ErrorKind::Unavailable, "no user principal found"))?;
+        let address_book_home_set = self
+            .client
+            .find_address_book_home_set(&principal)
+            .await
+            .map_err(|e| Error::new(ErrorKind::Io, e))?;
+
+        Ok(CardDavStorage {
+            client: self.client,
+            address_book_home_set,
+            address_book_id_segment: self.collection_id_segment,
+        })
+    }
+}
+
 impl<C> CardDavStorage<C>
 where
     C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
     C::Error: std::error::Error + Send + Sync,
     C::Future: Send + Sync,
 {
-    /// Build a new `Storage` instance.
-    ///
-    /// # Errors
-    ///
-    /// If there are errors discovering the CardDAV server.
-    pub async fn new(
-        client: CardDavClient<C>,
-        address_book_id_segment: CollectionIdSegment,
-    ) -> Result<CardDavStorage<C>> {
-        let principal = client
-            .find_current_user_principal()
-            .await
-            .map_err(|e| Error::new(ErrorKind::Io, e))?
-            .ok_or_else(|| Error::new(ErrorKind::Unavailable, "no user principal found"))?;
-        let address_book_home_set = client
-            .find_address_book_home_set(&principal)
-            .await
-            .map_err(|e| Error::new(ErrorKind::Io, e))?;
-
-        Ok(CardDavStorage {
+    /// Create a new builder for this storage type.
+    #[must_use]
+    pub fn builder(client: CardDavClient<C>) -> CardDavStorageBuilder<C> {
+        CardDavStorageBuilder {
             client,
-            address_book_home_set,
-            address_book_id_segment,
-        })
+            collection_id_segment: CollectionIdSegment::default(),
+        }
     }
 }
 

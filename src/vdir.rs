@@ -62,6 +62,40 @@ pub struct VdirStorage {
 const SAFE_FILENAME_CHARS: &str =
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-+";
 
+/// Builder for [`VdirStorage`].
+pub struct VdirStorageBuilder {
+    path: Utf8PathBuf,
+    extension: Option<String>,
+    kind: ItemKind,
+}
+
+impl VdirStorageBuilder {
+    /// Set the file extension for items saved into this vdir.
+    ///
+    /// If not specified, defaults to "ics" for calendars and "vcf" for address books.
+    #[must_use]
+    pub fn with_extension(mut self, extension: String) -> Self {
+        self.extension = Some(extension);
+        self
+    }
+
+    /// Build the storage instance.
+    #[must_use]
+    pub fn build(self) -> VdirStorage {
+        let extension = self.extension.unwrap_or_else(|| match self.kind {
+            ItemKind::Calendar => "ics".to_string(),
+            ItemKind::AddressBook => "vcf".to_string(),
+        });
+
+        VdirStorage {
+            path: self.path,
+            extension,
+            kind: self.kind,
+            file_locks: FileLocker::default(),
+        }
+    }
+}
+
 #[async_trait]
 impl Storage for VdirStorage {
     fn item_kind(&self) -> ItemKind {
@@ -327,14 +361,13 @@ impl Storage for VdirStorage {
 }
 
 impl VdirStorage {
-    /// Create a new storage instance.
+    /// Create a new builder for this storage type.
     #[must_use]
-    pub fn new(path: Utf8PathBuf, extension: String, kind: ItemKind) -> Self {
-        Self {
+    pub fn builder(path: Utf8PathBuf, kind: ItemKind) -> VdirStorageBuilder {
+        VdirStorageBuilder {
             path,
-            extension,
+            extension: None,
             kind,
-            file_locks: FileLocker::default(),
         }
     }
 
@@ -525,11 +558,11 @@ mod tests {
     async fn missing_displayname() {
         let dir = tempdir().unwrap();
 
-        let storage = VdirStorage::new(
+        let storage = VdirStorage::builder(
             dir.path().to_path_buf().try_into().unwrap(),
-            "ics".to_string(),
             ItemKind::Calendar,
-        );
+        )
+        .build();
         let collection = storage.create_collection("test").await.unwrap();
         let displayname = storage
             .get_property(collection.href(), CalendarProperty::DisplayName.into())
@@ -542,11 +575,11 @@ mod tests {
     #[tokio::test]
     async fn path_concatenation() {
         let dir = tempdir().unwrap();
-        let storage = VdirStorage::new(
+        let storage = VdirStorage::builder(
             dir.path().to_path_buf().try_into().unwrap(),
-            "ics".to_string(),
             ItemKind::Calendar,
-        );
+        )
+        .build();
 
         let collection_name = "one";
         let collection_path = dir.path().join(collection_name);
@@ -594,11 +627,11 @@ mod tests {
     #[tokio::test]
     async fn missing_paths() {
         let dir = tempdir().unwrap();
-        let storage = VdirStorage::new(
+        let storage = VdirStorage::builder(
             dir.path().to_path_buf().try_into().unwrap(),
-            "ics".to_string(),
             ItemKind::Calendar,
-        );
+        )
+        .build();
 
         let missing_collection = "two";
         let err = storage.list_items(missing_collection).await.unwrap_err();
@@ -611,11 +644,11 @@ mod tests {
     #[tokio::test]
     async fn write_read_colour() {
         let dir = tempdir().unwrap();
-        let storage = VdirStorage::new(
+        let storage = VdirStorage::builder(
             dir.path().to_path_buf().try_into().unwrap(),
-            "ics".to_string(),
             ItemKind::Calendar,
-        );
+        )
+        .build();
 
         let collection_name = "one";
         storage.create_collection(collection_name).await.unwrap();
@@ -636,11 +669,11 @@ mod tests {
     #[tokio::test]
     async fn read_missing_description() {
         let dir = tempdir().unwrap();
-        let storage = VdirStorage::new(
+        let storage = VdirStorage::builder(
             dir.path().to_path_buf().try_into().unwrap(),
-            "ics".to_string(),
             ItemKind::Calendar,
-        );
+        )
+        .build();
 
         let collection_name = "one";
         storage.create_collection(collection_name).await.unwrap();
@@ -656,11 +689,11 @@ mod tests {
     #[tokio::test]
     async fn write_and_read_description() {
         let dir = tempdir().unwrap();
-        let storage = VdirStorage::new(
+        let storage = VdirStorage::builder(
             dir.path().to_path_buf().try_into().unwrap(),
-            "ics".to_string(),
             ItemKind::Calendar,
-        );
+        )
+        .build();
 
         let collection_name = "one";
         storage.create_collection(collection_name).await.unwrap();
@@ -690,11 +723,11 @@ mod tests {
     #[tokio::test]
     async fn href_for_collection_id() {
         let dir = tempdir().unwrap();
-        let storage = VdirStorage::new(
+        let storage = VdirStorage::builder(
             dir.path().to_path_buf().try_into().unwrap(),
-            "ics".to_string(),
             ItemKind::Calendar,
-        );
+        )
+        .build();
 
         let collection_id = CollectionId::from_str("one").unwrap();
         let href = storage.href_for_collection_id(&collection_id).unwrap();
@@ -745,11 +778,11 @@ mod tests {
     #[tokio::test]
     async fn only_safe_chars_in_filenames() {
         let dir = tempdir().unwrap();
-        let storage = VdirStorage::new(
+        let storage = VdirStorage::builder(
             dir.path().to_path_buf().try_into().unwrap(),
-            "ics".to_string(),
             ItemKind::Calendar,
-        );
+        )
+        .build();
 
         let valid = [
             "BEGIN:VCALENDAR",
@@ -775,11 +808,11 @@ mod tests {
     #[tokio::test]
     async fn only_unsafe_chars_in_filenames() {
         let dir = tempdir().unwrap();
-        let storage = VdirStorage::new(
+        let storage = VdirStorage::builder(
             dir.path().to_path_buf().try_into().unwrap(),
-            "ics".to_string(),
             ItemKind::Calendar,
-        );
+        )
+        .build();
 
         let valid = [
             "BEGIN:VCALENDAR",

@@ -32,6 +32,36 @@ use crate::{
     jmap::cache::StateChanges,
 };
 
+/// Builder for [`JmapStorage`].
+pub struct JmapStorageBuilder<C>
+where
+    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
+    C::Error: std::error::Error + Send + Sync,
+    C::Future: Send + Sync,
+{
+    client: JmapClient<C>,
+    item_kind: ItemKind,
+}
+
+impl<C> JmapStorageBuilder<C>
+where
+    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
+    C::Error: std::error::Error + Send + Sync,
+    C::Future: Send + Sync,
+{
+    /// Build the storage instance.
+    #[must_use]
+    pub fn build(self) -> JmapStorage<C> {
+        if self.item_kind == ItemKind::AddressBook {
+            todo!("JMAP Contacts is not implemented");
+        }
+        JmapStorage {
+            inner: Arc::new(Mutex::new((self.client, StateCache::new()))),
+            item_kind: self.item_kind,
+        }
+    }
+}
+
 /// Storage backed by a JMAP server.
 ///
 /// A single storage represents a single JMAP server with a specific set of credentials.
@@ -68,15 +98,10 @@ where
     C::Error: std::error::Error + Send + Sync,
     C::Future: Send + Sync,
 {
-    /// Build a new `JmapStorage` instance.
-    pub fn new(client: JmapClient<C>, item_kind: ItemKind) -> JmapStorage<C> {
-        if item_kind == ItemKind::AddressBook {
-            todo!("JMAP Contacts is not implemented");
-        }
-        JmapStorage {
-            inner: Arc::new(Mutex::new((client, StateCache::new()))),
-            item_kind,
-        }
+    /// Create a new builder for this storage type.
+    #[must_use]
+    pub fn builder(client: JmapClient<C>, item_kind: ItemKind) -> JmapStorageBuilder<C> {
+        JmapStorageBuilder { client, item_kind }
     }
 }
 

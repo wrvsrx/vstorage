@@ -32,7 +32,9 @@ async fn create_caldav_from_env() -> Arc<dyn Storage> {
     let caldav = CalDavClient::bootstrap_via_service_discovery(webdav)
         .await
         .unwrap();
-    let storage = CalDavStorage::new(caldav, CollectionIdSegment::Last)
+    let storage = CalDavStorage::builder(caldav)
+        .with_collection_id_segment(CollectionIdSegment::Last)
+        .build()
         .await
         .unwrap();
     Arc::from(storage)
@@ -40,7 +42,7 @@ async fn create_caldav_from_env() -> Arc<dyn Storage> {
 
 fn create_vdir_from_env() -> Arc<dyn Storage> {
     let path = std::env::var("VDIR_PATH").unwrap();
-    let storage = VdirStorage::new(path.into(), "ics".to_string(), ItemKind::Calendar);
+    let storage = VdirStorage::builder(path.into(), ItemKind::Calendar).build();
     Arc::new(storage)
 }
 
