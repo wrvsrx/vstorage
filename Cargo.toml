@@ -16,6 +16,7 @@ license = "EUPL-1.2"
 rust-version = "1.86.0"
 
 [features]
+default = ["jmap"]
 jmap = ["dep:calcard", "dep:libjmap", "dep:serde_json"]
 jmap_test = ["jmap"] # jmap tests which require Cyrus.
 webcal_test = [] # webcal tests which use remove server.

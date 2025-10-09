@@ -7,10 +7,10 @@ check:
 	cargo doc  # fails on broken links
 	cargo-deny check
 
-	# test with optional JMAP feature
-	cargo check --all --features jmap
-	cargo clippy --all-targets --all --features jmap
-	cargo test --workspace --features jmap
+	# test without optional JMAP feature
+	cargo check --all --no-default-features
+	cargo clippy --all-targets --all --no-default-features
+	cargo test --workspace --no-default-features
 
 clean:
 	cargo clean
