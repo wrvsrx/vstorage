@@ -3,17 +3,17 @@
 // SPDX-License-Identifier: EUPL-1.2
 
 use camino::Utf8PathBuf;
-use rand::{distr::Alphanumeric, rng, Rng};
+use rand::{Rng, distr::Alphanumeric, rng};
 use std::fmt::Write;
 use std::fs::create_dir;
 use std::sync::Arc;
+use vstorage::ItemKind;
 use vstorage::base::{CreateItemOptions, Storage};
 use vstorage::sync::declare::{OnDelete, OnEmpty, StoragePair, SyncedCollection};
 use vstorage::sync::execute::Executor;
 use vstorage::sync::plan::{CollectionAction, ItemAction, Plan};
 use vstorage::sync::status::{Side, StatusDatabase};
 use vstorage::vdir::VdirStorage;
-use vstorage::ItemKind;
 
 fn temporary_path() -> Utf8PathBuf {
     let mut p = std::env::temp_dir();

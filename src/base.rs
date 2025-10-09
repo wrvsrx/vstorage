@@ -17,11 +17,11 @@ use sha2::{Digest as _, Sha256};
 use vparser::Parser;
 
 use crate::{
+    CollectionId, Etag, Href, ItemKind, Result,
     addressbook::AddressBookProperty,
     calendar::CalendarProperty,
     disco::Discovery,
     watch::{IntervalMonitor, StorageMonitor},
-    CollectionId, Etag, Href, ItemKind, Result,
 };
 
 // TODO: See (in vdirsyncer) IGNORE_PROPS for more props that might make sense to ignore.

@@ -6,13 +6,14 @@
 name = "vstorage"
 version = "0.2.1"
 authors = ["Hugo Osvaldo Barrera <hugo@whynothugo.nl>"]
-edition = "2021"
+edition = "2024"
 description = "Common API for various icalendar/vcard storages."
 readme = "README.md"
 homepage = "https://sr.ht/~whynothugo/pimsync/"
 repository = "https://git.sr.ht/~whynothugo/vstorage"
 keywords = ["vdir", "filesystem", "icalendar", "caldav"]
 license = "EUPL-1.2"
+rust-version = "1.86.0"
 
 [features]
 jmap = ["dep:calcard", "dep:libjmap", "dep:serde_json"]

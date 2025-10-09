@@ -5,8 +5,8 @@ use log::{debug, error};
 use sqlite::{Connection, ConnectionThreadSafe, OpenFlags, State};
 
 use crate::{
-    base::{Item, ItemHash, ItemHashError, ItemVersion},
     Etag, Href,
+    base::{Item, ItemHash, ItemHashError, ItemVersion},
 };
 
 // const SCHEMA_VERSION: i64 = 3;
@@ -631,7 +631,7 @@ impl StatusDatabase {
 
 #[cfg(test)]
 mod test {
-    use crate::{base::ItemVersion, sync::status::StatusError, Etag};
+    use crate::{Etag, base::ItemVersion, sync::status::StatusError};
 
     use super::{MappingUid, Side, StatusDatabase};
 
@@ -691,14 +691,16 @@ mod test {
         assert_eq!(all, all_expected);
 
         db.delete_item(mapping_uid, uid).unwrap();
-        assert!(db
-            .get_item_by_href(Side::A, &item_a.href, mapping_uid)
-            .unwrap()
-            .is_none());
-        assert!(db
-            .get_item_by_href(Side::B, &item_b.href, mapping_uid)
-            .unwrap()
-            .is_none());
+        assert!(
+            db.get_item_by_href(Side::A, &item_a.href, mapping_uid)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            db.get_item_by_href(Side::B, &item_b.href, mapping_uid)
+                .unwrap()
+                .is_none()
+        );
         assert!(db.get_item_hash_by_uid(mapping_uid, uid).unwrap().is_none());
         assert!(db.all_uids(mapping_uid).unwrap().is_empty());
     }

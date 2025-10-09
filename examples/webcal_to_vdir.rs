@@ -18,12 +18,12 @@ use http::Uri;
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::{client::legacy::Client as HyperClient, rt::TokioExecutor};
 use std::sync::Arc;
+use vstorage::ItemKind;
 use vstorage::base::CreateItemOptions;
 use vstorage::base::FetchedItem;
 use vstorage::base::Storage;
 use vstorage::vdir::VdirStorage;
 use vstorage::webcal::WebCalStorage;
-use vstorage::ItemKind;
 
 #[tokio::main]
 async fn main() {

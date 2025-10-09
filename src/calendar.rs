@@ -1,5 +1,5 @@
 //! Types and functions specific to calendars and events.
-use libdav::{names, PropertyName};
+use libdav::{PropertyName, names};
 
 use crate::base::Property;
 

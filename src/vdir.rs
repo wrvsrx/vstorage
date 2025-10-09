@@ -18,10 +18,10 @@ use std::fs::Metadata;
 use std::os::unix::prelude::MetadataExt;
 use std::path::Path;
 use std::time::Duration;
-use tokio::fs::{create_dir, metadata, read_dir, read_to_string, remove_dir, remove_file, File};
+use tokio::fs::{File, create_dir, metadata, read_dir, read_to_string, remove_dir, remove_file};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt};
-use tokio::sync::oneshot::{self, Sender};
 use tokio::sync::RwLock;
+use tokio::sync::oneshot::{self, Sender};
 
 use crate::atomic::AtomicFile;
 use crate::base::{
@@ -123,7 +123,7 @@ impl Storage for VdirStorage {
                 if err.kind != ErrorKind::DoesNotExist {
                     return Err(err);
                 }
-            };
+            }
         }
         remove_dir(path).await.map_err(Error::from)
     }
@@ -513,10 +513,10 @@ mod tests {
     };
 
     use crate::{
+        CollectionId, ErrorKind,
         base::{CreateItemOptions, Item, Storage},
         calendar::CalendarProperty,
-        vdir::{build_collection_path, build_item_path, ItemKind, VdirStorage},
-        CollectionId, ErrorKind,
+        vdir::{ItemKind, VdirStorage, build_collection_path, build_item_path},
     };
     use tempfile::tempdir;
     use tokio::fs::read_to_string;

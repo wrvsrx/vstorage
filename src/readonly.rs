@@ -13,6 +13,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
+use crate::CollectionId;
+use crate::Href;
+use crate::ItemKind;
 use crate::base::Collection;
 use crate::base::CreateItemOptions;
 use crate::base::FetchedItem;
@@ -23,9 +26,6 @@ use crate::base::Property;
 use crate::base::Storage;
 use crate::disco::Discovery;
 use crate::watch::StorageMonitor;
-use crate::CollectionId;
-use crate::Href;
-use crate::ItemKind;
 use crate::{ErrorKind, Etag, Result};
 
 /// A wrapper around a [`Storage`] that disallows any write operations.

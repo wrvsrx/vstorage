@@ -12,8 +12,8 @@ use libdav::{
 use log::warn;
 
 use crate::{
-    base::{CreateItemOptions, Item, ItemVersion},
     CollectionId, CollectionIdError, Error, ErrorKind, Result,
+    base::{CreateItemOptions, Item, ItemVersion},
 };
 
 /// Which segment of a collection's URL should be used for collection ids.

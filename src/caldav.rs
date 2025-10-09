@@ -9,8 +9,8 @@ use std::path::Path;
 use async_trait::async_trait;
 use http::{Request, Response, StatusCode, Uri};
 use hyper::body::Incoming;
-use libdav::dav::mime_types;
 use libdav::CalDavClient;
+use libdav::dav::mime_types;
 use tower::Service;
 
 use crate::base::{

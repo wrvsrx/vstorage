@@ -15,13 +15,13 @@ use hyper::body::Incoming;
 use tower::Service;
 
 use crate::{
+    CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
     base::{
         Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Property,
         Storage,
     },
     disco::{DiscoveredCollection, Discovery},
     simple_component::Component,
-    CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
 };
 
 /// A storage which exposes items in remote icalendar resource.
@@ -96,14 +96,14 @@ where
                 return Err(Error::new(
                     ErrorKind::DoesNotExist,
                     "The remote resource does not exist.",
-                ))
+                ));
             }
             StatusCode::OK => {}
             code => {
                 return Err(Error::new(
                     ErrorKind::Io,
                     format!("request returned {code}"),
-                ))
+                ));
             }
         }
 

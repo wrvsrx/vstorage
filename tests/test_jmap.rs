@@ -10,17 +10,17 @@ mod jmap_tests {
     use calcard::icalendar::{ICalendar, ICalendarProperty, ICalendarValue};
     use hyper_util::client::legacy::Client;
     use hyper_util::rt::TokioExecutor;
-    use libdav::dav::WebDavClient;
     use libdav::CalDavClient;
+    use libdav::dav::WebDavClient;
     use libjmap::calendar::Calendar;
-    use rand::{distributions::Alphanumeric, thread_rng, Rng as _};
+    use rand::{Rng as _, distributions::Alphanumeric, thread_rng};
     use tokio::sync::{Mutex, MutexGuard};
     use tokio::time::sleep;
     use tower_http::auth::AddAuthorization;
+    use vstorage::ItemKind;
     use vstorage::base::{CreateItemOptions, Storage};
     use vstorage::caldav::{CalDavStorage, CollectionIdSegment};
     use vstorage::jmap::JmapStorage;
-    use vstorage::ItemKind;
 
     // Server configuration
     // `Use host.containers.internal` in podman.

@@ -7,8 +7,8 @@ use std::time::Duration;
 use tokio::time::Interval;
 
 use crate::{
-    watch::{Event, StorageMonitor},
     Result,
+    watch::{Event, StorageMonitor},
 };
 
 use super::VdirStorage;

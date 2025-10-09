@@ -1012,13 +1012,13 @@ mod test {
     use tempfile::Builder;
 
     use crate::{
+        CollectionId, ItemKind,
         base::Storage,
         sync::{
             declare::{CollectionDescription, StoragePair, SyncedCollection},
-            plan::{create_mappings_for_pair, Plan, PlanError},
+            plan::{Plan, PlanError, create_mappings_for_pair},
         },
         vdir::VdirStorage,
-        CollectionId, ItemKind,
     };
 
     #[tokio::test]

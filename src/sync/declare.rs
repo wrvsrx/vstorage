@@ -5,7 +5,7 @@
 //! Types for specifying rules for a synchronisation.
 use std::sync::Arc;
 
-use crate::{base::Storage, CollectionId, Href};
+use crate::{CollectionId, Href, base::Storage};
 
 /// Collection declared either via its `href` or `collection_id`.
 ///

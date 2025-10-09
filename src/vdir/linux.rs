@@ -4,8 +4,8 @@
 
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::{
-    future::{select, BoxFuture, Either},
     StreamExt as _,
+    future::{BoxFuture, Either, select},
 };
 use inotify::{EventMask, EventStream, Inotify, WatchMask};
 use log::{error, info};
@@ -13,8 +13,8 @@ use std::{pin::pin, time::Duration};
 use tokio::time::Interval;
 
 use crate::{
-    watch::{Event, EventKind, SpecificEvent, StorageMonitor},
     Error, ErrorKind, Result,
+    watch::{Event, EventKind, SpecificEvent, StorageMonitor},
 };
 
 use super::VdirStorage;
@@ -165,7 +165,7 @@ mod test {
     use std::{env::temp_dir, sync::Arc, time::Duration};
 
     use camino::Utf8PathBuf;
-    use rand::{distr::Alphanumeric, rng, Rng as _};
+    use rand::{Rng as _, distr::Alphanumeric, rng};
 
     use crate::{
         base::Storage,

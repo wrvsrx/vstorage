@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use calcard::{icalendar::ICalendar, jscalendar::JSCalendar};
 use http::{Request, Response};
 use hyper::body::Incoming;
-use libjmap::{calendar::Calendar, ChangeStatus, JmapClient};
+use libjmap::{ChangeStatus, JmapClient, calendar::Calendar};
 use log::{debug, info, trace};
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -25,11 +25,11 @@ use tower::Service;
 
 use super::cache::StateCache;
 use crate::{
+    CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
     base::{Collection, CreateItemOptions, FetchedItem, Item, ItemVersion, Property, Storage},
     calendar::CalendarProperty,
     disco::{DiscoveredCollection, Discovery},
     jmap::cache::StateChanges,
-    CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
 };
 
 /// Storage backed by a JMAP server.
@@ -350,8 +350,7 @@ where
             .map_err(|err| Error::new(ErrorKind::Io, err))?; // TODO: check ErrorKind
         trace!(
             "Created JSCalendar collection={}, id={}.",
-            collection,
-            &record.id
+            collection, &record.id
         );
 
         if let Some(old_state) = old_state {

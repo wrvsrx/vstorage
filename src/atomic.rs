@@ -9,7 +9,7 @@ use std::{
     pin::Pin,
 };
 
-use rand::{distr::Alphanumeric, rng, Rng};
+use rand::{Rng, distr::Alphanumeric, rng};
 use rustix::{
     fd::AsFd,
     fs::{AtFlags, Mode, OFlags},

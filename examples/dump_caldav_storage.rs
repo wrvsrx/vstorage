@@ -6,13 +6,13 @@ use std::sync::Arc;
 
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::{client::legacy::Client as HyperClient, rt::TokioExecutor};
-use libdav::{dav::WebDavClient, CalDavClient};
+use libdav::{CalDavClient, dav::WebDavClient};
 use tower_http::auth::AddAuthorization;
 use vstorage::{
+    ItemKind,
     base::{CreateItemOptions, FetchedItem, Storage},
     caldav::{CalDavStorage, CollectionIdSegment},
     vdir::VdirStorage,
-    ItemKind,
 };
 
 async fn create_caldav_from_env() -> Arc<dyn Storage> {

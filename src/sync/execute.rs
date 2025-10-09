@@ -7,9 +7,9 @@
 use log::{debug, error, info, warn};
 
 use crate::{
+    CollectionId, Href,
     base::{CreateItemOptions, ItemVersion, Storage},
     disco::DiscoveredCollection,
-    CollectionId, Href,
 };
 
 use super::{
@@ -102,7 +102,7 @@ impl Executor {
                 if let Err(err) = delete_collection(href, status, storage, mapping_uid).await? {
                     let action = CollectionAction::Delete(mapping_uid, side);
                     (self.on_error)(SyncError::collection(action, mapping, err));
-                };
+                }
             }
         }
 
