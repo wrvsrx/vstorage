@@ -38,10 +38,8 @@ use crate::{ErrorKind, Etag, Result};
 /// use vstorage::readonly::ReadOnlyStorage;
 /// use vstorage::ItemKind;
 ///
-/// let orig = VdirStorage::builder(
-///     Utf8PathBuf::from("/path/to/storage/"),
-///     ItemKind::Calendar,
-/// ).build();
+/// let orig = VdirStorage::builder(Utf8PathBuf::from("/path/to/storage/"))
+///     .build(ItemKind::Calendar);
 ///
 /// let read_only = ReadOnlyStorage::from(orig);
 /// ```

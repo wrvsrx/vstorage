@@ -189,7 +189,7 @@ mod test {
 
         std::fs::create_dir(&path_a).unwrap();
         std::fs::create_dir(path_a.join("one")).unwrap();
-        let storage_a = VdirStorage::builder(path_a.clone(), ItemKind::Calendar).build();
+        let storage_a = VdirStorage::builder(path_a.clone()).build(ItemKind::Calendar);
         let storage_a: Arc<dyn Storage> = Arc::new(storage_a);
 
         // Interval is high enough that we shouldn't reach it

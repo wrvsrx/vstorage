@@ -1027,18 +1027,12 @@ mod test {
         let dir_b = Builder::new().prefix("vstorage").tempdir().unwrap();
 
         let storage_a = Arc::new(
-            VdirStorage::builder(
-                dir_a.path().to_path_buf().try_into().unwrap(),
-                ItemKind::Calendar,
-            )
-            .build(),
+            VdirStorage::builder(dir_a.path().to_path_buf().try_into().unwrap())
+                .build(ItemKind::Calendar),
         );
         let storage_b = Arc::from(
-            VdirStorage::builder(
-                dir_b.path().to_path_buf().try_into().unwrap(),
-                ItemKind::Calendar,
-            )
-            .build(),
+            VdirStorage::builder(dir_b.path().to_path_buf().try_into().unwrap())
+                .build(ItemKind::Calendar),
         );
 
         // This sync would be a no-op, but it's not "wrong".
@@ -1052,18 +1046,12 @@ mod test {
         let dir_b = Builder::new().prefix("vstorage").tempdir().unwrap();
 
         let storage_a = Arc::new(
-            VdirStorage::builder(
-                dir_a.path().to_path_buf().try_into().unwrap(),
-                ItemKind::Calendar,
-            )
-            .build(),
+            VdirStorage::builder(dir_a.path().to_path_buf().try_into().unwrap())
+                .build(ItemKind::Calendar),
         );
         let storage_b = Arc::from(
-            VdirStorage::builder(
-                dir_b.path().to_path_buf().try_into().unwrap(),
-                ItemKind::Calendar,
-            )
-            .build(),
+            VdirStorage::builder(dir_b.path().to_path_buf().try_into().unwrap())
+                .build(ItemKind::Calendar),
         );
         // This sync is okay.
         let collection = CollectionId::from_str("test").unwrap();
@@ -1083,18 +1071,12 @@ mod test {
         let dir_b = Builder::new().prefix("vstorage").tempdir().unwrap();
 
         let storage_a = Arc::new(
-            VdirStorage::builder(
-                dir_a.path().to_path_buf().try_into().unwrap(),
-                ItemKind::Calendar,
-            )
-            .build(),
+            VdirStorage::builder(dir_a.path().to_path_buf().try_into().unwrap())
+                .build(ItemKind::Calendar),
         );
         let storage_b = Arc::from(
-            VdirStorage::builder(
-                dir_b.path().to_path_buf().try_into().unwrap(),
-                ItemKind::Calendar,
-            )
-            .build(),
+            VdirStorage::builder(dir_b.path().to_path_buf().try_into().unwrap())
+                .build(ItemKind::Calendar),
         );
 
         // Duplicate mapping
@@ -1113,18 +1095,12 @@ mod test {
         let dir_b = Builder::new().prefix("vstorage").tempdir().unwrap();
 
         let storage_a = Arc::new(
-            VdirStorage::builder(
-                dir_a.path().to_path_buf().try_into().unwrap(),
-                ItemKind::Calendar,
-            )
-            .build(),
+            VdirStorage::builder(dir_a.path().to_path_buf().try_into().unwrap())
+                .build(ItemKind::Calendar),
         );
         let storage_b = Arc::from(
-            VdirStorage::builder(
-                dir_b.path().to_path_buf().try_into().unwrap(),
-                ItemKind::Calendar,
-            )
-            .build(),
+            VdirStorage::builder(dir_b.path().to_path_buf().try_into().unwrap())
+                .build(ItemKind::Calendar),
         );
         // This sync has duplicate items.
         let collection = CollectionId::from_str("test").unwrap();
@@ -1148,18 +1124,12 @@ mod test {
         let dir_b = Builder::new().prefix("vstorage").tempdir().unwrap();
 
         let storage_a = Arc::new(
-            VdirStorage::builder(
-                dir_a.path().to_path_buf().try_into().unwrap(),
-                ItemKind::Calendar,
-            )
-            .build(),
+            VdirStorage::builder(dir_a.path().to_path_buf().try_into().unwrap())
+                .build(ItemKind::Calendar),
         );
         let storage_b = Arc::from(
-            VdirStorage::builder(
-                dir_b.path().to_path_buf().try_into().unwrap(),
-                ItemKind::Calendar,
-            )
-            .build(),
+            VdirStorage::builder(dir_b.path().to_path_buf().try_into().unwrap())
+                .build(ItemKind::Calendar),
         );
         // `from_a` and `from_b` with collection existing on both sides.
         // This particular scenario is special-cased.

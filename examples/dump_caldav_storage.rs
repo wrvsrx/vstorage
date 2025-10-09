@@ -42,7 +42,7 @@ async fn create_caldav_from_env() -> Arc<dyn Storage> {
 
 fn create_vdir_from_env() -> Arc<dyn Storage> {
     let path = std::env::var("VDIR_PATH").unwrap();
-    let storage = VdirStorage::builder(path.into(), ItemKind::Calendar).build();
+    let storage = VdirStorage::builder(path.into()).build(ItemKind::Calendar);
     Arc::new(storage)
 }
 

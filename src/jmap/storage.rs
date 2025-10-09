@@ -40,7 +40,6 @@ where
     C::Future: Send + Sync,
 {
     client: JmapClient<C>,
-    item_kind: ItemKind,
 }
 
 impl<C> JmapStorageBuilder<C>
@@ -51,13 +50,13 @@ where
 {
     /// Build the storage instance.
     #[must_use]
-    pub fn build(self) -> JmapStorage<C> {
-        if self.item_kind == ItemKind::AddressBook {
+    pub fn build(self, item_kind: ItemKind) -> JmapStorage<C> {
+        if item_kind == ItemKind::AddressBook {
             todo!("JMAP Contacts is not implemented");
         }
         JmapStorage {
             inner: Arc::new(Mutex::new((self.client, StateCache::new()))),
-            item_kind: self.item_kind,
+            item_kind,
         }
     }
 }
@@ -100,8 +99,8 @@ where
 {
     /// Create a new builder for this storage type.
     #[must_use]
-    pub fn builder(client: JmapClient<C>, item_kind: ItemKind) -> JmapStorageBuilder<C> {
-        JmapStorageBuilder { client, item_kind }
+    pub fn builder(client: JmapClient<C>) -> JmapStorageBuilder<C> {
+        JmapStorageBuilder { client }
     }
 }
 
