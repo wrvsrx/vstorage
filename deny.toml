@@ -6,6 +6,7 @@ allow = [
     "ISC",
     "MIT",
     "MPL-2.0",
+    "Unicode-3.0",
     "Unicode-DFS-2016",
 ]
 unused-allowed-license = "allow"
@@ -16,7 +17,7 @@ multiple-versions = "deny"
 # Allow multiple versions of getrandom due to dependency compatibility issues
 # Some dependencies use older versions that have no newer releases
 skip-tree = [
-    { name = "getrandom" }
+    { name = "rand" }
 ]
 
 # # Allow everything else

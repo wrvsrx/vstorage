@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 
 use camino::Utf8PathBuf;
-use rand::{distributions::Alphanumeric, thread_rng, Rng};
+use rand::{distr::Alphanumeric, rng, Rng};
 use std::fmt::Write;
 use std::fs::create_dir;
 use std::sync::Arc;
@@ -22,7 +22,7 @@ fn temporary_path() -> Utf8PathBuf {
 }
 
 fn random_string(len: usize) -> String {
-    thread_rng()
+    rng()
         .sample_iter(Alphanumeric)
         .take(len)
         .map(char::from)

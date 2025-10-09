@@ -9,7 +9,7 @@ use std::{
     pin::Pin,
 };
 
-use rand::{distributions::Alphanumeric, thread_rng, Rng};
+use rand::{distr::Alphanumeric, rng, Rng};
 use rustix::{
     fd::AsFd,
     fs::{AtFlags, Mode, OFlags},
@@ -50,7 +50,7 @@ impl AtomicFile {
         .map_err(|e| Error::new(ErrorKind::Io, e))?;
 
         let temp_name = {
-            let mut rng = thread_rng();
+            let mut rng = rng();
 
             let mut buf = *b"123456.tmp";
             for c in buf.iter_mut().take(6) {

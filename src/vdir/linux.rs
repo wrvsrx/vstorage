@@ -165,7 +165,7 @@ mod test {
     use std::{env::temp_dir, sync::Arc, time::Duration};
 
     use camino::Utf8PathBuf;
-    use rand::{distributions::Alphanumeric, thread_rng, Rng as _};
+    use rand::{distr::Alphanumeric, rng, Rng as _};
 
     use crate::{
         base::Storage,
@@ -174,7 +174,7 @@ mod test {
     };
 
     fn temp_path() -> Utf8PathBuf {
-        let name = thread_rng()
+        let name = rng()
             .sample_iter(Alphanumeric)
             .take(12)
             .map(char::from)
