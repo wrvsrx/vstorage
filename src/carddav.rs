@@ -210,7 +210,7 @@ where
         }
 
         self.client
-            .delete(href, &etag)
+            .delete(href, Some(&etag))
             .await
             .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?;
         Ok(())
@@ -372,7 +372,7 @@ where
 
     async fn delete_item(&self, href: &str, etag: &Etag) -> Result<()> {
         // TODO: check that href is a sub-path of this storage?
-        self.client.delete(href, etag.as_str()).await?;
+        self.client.delete(href, Some(etag.as_str())).await?;
 
         Ok(())
     }

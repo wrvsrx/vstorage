@@ -115,8 +115,10 @@ impl From<BootstrapError> for Error {
     }
 }
 
-impl From<libdav::dav::WebDavError> for Error {
-    fn from(value: libdav::dav::WebDavError) -> Self {
+impl<E: std::fmt::Debug + std::fmt::Display + Send + Sync + 'static>
+    From<libdav::dav::WebDavError<E>> for Error
+{
+    fn from(value: libdav::dav::WebDavError<E>) -> Self {
         match value {
             WebDavError::BadStatusCode(StatusCode::NOT_FOUND) => {
                 Error::new(ErrorKind::DoesNotExist, value)
