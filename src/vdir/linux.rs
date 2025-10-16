@@ -70,7 +70,7 @@ fn init_inotify(path: &Utf8Path) -> Result<EventStream<Vec<u8>>> {
                 | WatchMask::MOVE,
         )
         .map_err(|err| Error::new(ErrorKind::Io, err))?;
-    let buf = Vec::with_capacity(4096); // XXX: Review the size of this buffer.
+    let buf = vec![0u8; 4096]; // XXX: Review the size of this buffer.
     let events = inotify
         .into_event_stream(buf)
         .map_err(|err| Error::new(ErrorKind::Io, err))?;

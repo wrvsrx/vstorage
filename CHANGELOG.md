@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3.1
+
+- Fix Linux Vdir watcher always forcing a full re-scan.
+
 ## v0.3.0
 
 - Use builder pattern for contracting Storage instances. This allows adding new
