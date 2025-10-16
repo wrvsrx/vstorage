@@ -2,11 +2,11 @@
 //
 // SPDX-License-Identifier: EUPL-1.2
 
-use camino::Utf8PathBuf;
 use rand::{Rng, distr::Alphanumeric, rng};
 use std::fmt::Write;
-use std::fs::create_dir;
+use std::path::Path;
 use std::sync::Arc;
+use tempfile::tempdir;
 use vstorage::ItemKind;
 use vstorage::base::{CreateItemOptions, Storage};
 use vstorage::sync::declare::{OnDelete, OnEmpty, StoragePair, SyncedCollection};
@@ -14,12 +14,6 @@ use vstorage::sync::execute::Executor;
 use vstorage::sync::plan::{CollectionAction, ItemAction, Plan};
 use vstorage::sync::status::{Side, StatusDatabase};
 use vstorage::vdir::VdirStorage;
-
-fn temporary_path() -> Utf8PathBuf {
-    let mut p = std::env::temp_dir();
-    p.push(random_string(12));
-    Utf8PathBuf::try_from(p).unwrap()
-}
 
 fn random_string(len: usize) -> String {
     rng()
@@ -48,9 +42,9 @@ fn minimal_icalendar(summary: &str) -> anyhow::Result<String> {
 }
 
 /// Create a storage with three calendars each one with a single event.
-async fn create_populated_storage(path: Utf8PathBuf) -> Arc<dyn Storage> {
-    create_dir(&path).unwrap();
-    let storage = VdirStorage::builder(path).build(ItemKind::Calendar);
+async fn create_populated_storage(path: &Path) -> Arc<dyn Storage> {
+    let storage =
+        VdirStorage::builder(path.to_path_buf().try_into().unwrap()).build(ItemKind::Calendar);
 
     let first = storage.create_collection("first-calendar").await.unwrap();
     let item = &minimal_icalendar("First calendar event one")
@@ -99,9 +93,9 @@ async fn create_populated_storage(path: Utf8PathBuf) -> Arc<dyn Storage> {
     Arc::new(storage)
 }
 
-fn create_empty_storage(path: Utf8PathBuf) -> Arc<dyn Storage> {
-    create_dir(&path).unwrap();
-    let storage = VdirStorage::builder(path).build(ItemKind::Calendar);
+fn create_empty_storage(path: &Path) -> Arc<dyn Storage> {
+    let storage =
+        VdirStorage::builder(path.to_path_buf().try_into().unwrap()).build(ItemKind::Calendar);
     Arc::new(storage)
 }
 
@@ -109,10 +103,10 @@ fn create_empty_storage(path: Utf8PathBuf) -> Arc<dyn Storage> {
 
 #[tokio::test]
 async fn sync_only_declared_mappings() {
-    let populated_path = temporary_path();
-    let empty_path = temporary_path();
-    let populated = create_populated_storage(populated_path.clone()).await;
-    let empty = create_empty_storage(empty_path.clone());
+    let populated_path = tempdir().unwrap();
+    let empty_path = tempdir().unwrap();
+    let populated = create_populated_storage(populated_path.path()).await;
+    let empty = create_empty_storage(empty_path.path());
 
     let first_mapping = SyncedCollection::direct("first-calendar".parse().unwrap());
     let second_mapping = SyncedCollection::direct("second-calendar".parse().unwrap());
@@ -126,7 +120,7 @@ async fn sync_only_declared_mappings() {
     let status = StatusDatabase::open_or_create(":memory:").unwrap();
     Executor::new(drop).plan(plan, &status).await.unwrap();
 
-    let first = std::fs::read_dir(empty_path.join("first-calendar"))
+    let first = std::fs::read_dir(empty_path.path().join("first-calendar"))
         .unwrap()
         .map(|r| r.unwrap())
         .collect::<Vec<_>>();
@@ -137,7 +131,7 @@ async fn sync_only_declared_mappings() {
         assert!(found.is_some());
     }
 
-    let second = std::fs::read_dir(empty_path.join("second-calendar"))
+    let second = std::fs::read_dir(empty_path.path().join("second-calendar"))
         .unwrap()
         .map(|r| r.unwrap())
         .collect::<Vec<_>>();
@@ -148,7 +142,7 @@ async fn sync_only_declared_mappings() {
         assert!(found.is_some());
     }
 
-    let _third = std::fs::read_dir(empty_path.join("third-calendar")).unwrap_err();
+    let _third = std::fs::read_dir(empty_path.path().join("third-calendar")).unwrap_err();
 
     std::fs::remove_dir_all(populated_path).unwrap();
     std::fs::remove_dir_all(empty_path).unwrap();
@@ -156,10 +150,10 @@ async fn sync_only_declared_mappings() {
 
 #[tokio::test]
 async fn sync_from_a() {
-    let populated_path = temporary_path();
-    let empty_path = temporary_path();
-    let populated = create_populated_storage(populated_path.clone()).await;
-    let empty = create_empty_storage(empty_path.clone());
+    let populated_path = tempdir().unwrap();
+    let empty_path = tempdir().unwrap();
+    let populated = create_populated_storage(populated_path.path()).await;
+    let empty = create_empty_storage(empty_path.path());
 
     let pair = StoragePair::new(populated, empty).with_all_from_a();
     let plan = Plan::new(&pair, None).await.unwrap();
@@ -167,7 +161,7 @@ async fn sync_from_a() {
     let status = StatusDatabase::open_or_create(":memory:").unwrap();
     Executor::new(drop).plan(plan, &status).await.unwrap();
 
-    let first = std::fs::read_dir(empty_path.join("first-calendar"))
+    let first = std::fs::read_dir(empty_path.path().join("first-calendar"))
         .unwrap()
         .map(|r| r.unwrap())
         .collect::<Vec<_>>();
@@ -181,7 +175,7 @@ async fn sync_from_a() {
         assert!(found.is_some());
     }
 
-    let second = std::fs::read_dir(empty_path.join("second-calendar"))
+    let second = std::fs::read_dir(empty_path.path().join("second-calendar"))
         .unwrap()
         .map(|r| r.unwrap())
         .collect::<Vec<_>>();
@@ -192,7 +186,7 @@ async fn sync_from_a() {
         assert!(found.is_some());
     }
 
-    let third = std::fs::read_dir(empty_path.join("third-calendar"))
+    let third = std::fs::read_dir(empty_path.path().join("third-calendar"))
         .unwrap()
         .map(|r| r.unwrap())
         .collect::<Vec<_>>();
@@ -209,10 +203,10 @@ async fn sync_from_a() {
 
 #[tokio::test]
 async fn sync_from_b() {
-    let populated_path = temporary_path();
-    let empty_path = temporary_path();
-    let populated = create_populated_storage(populated_path.clone()).await;
-    let empty = create_empty_storage(empty_path.clone());
+    let populated_path = tempdir().unwrap();
+    let empty_path = tempdir().unwrap();
+    let populated = create_populated_storage(populated_path.path()).await;
+    let empty = create_empty_storage(empty_path.path());
 
     let pair = StoragePair::new(populated, empty).with_all_from_b();
     let plan = Plan::new(&pair, None).await.unwrap();
@@ -220,9 +214,9 @@ async fn sync_from_b() {
     let status = StatusDatabase::open_or_create(":memory:").unwrap();
     Executor::new(drop).plan(plan, &status).await.unwrap();
 
-    let _first = std::fs::read_dir(empty_path.join("first-calendar")).unwrap_err();
-    let _second = std::fs::read_dir(empty_path.join("second-calendar")).unwrap_err();
-    let _third = std::fs::read_dir(empty_path.join("third-calendar")).unwrap_err();
+    let _first = std::fs::read_dir(empty_path.path().join("first-calendar")).unwrap_err();
+    let _second = std::fs::read_dir(empty_path.path().join("second-calendar")).unwrap_err();
+    let _third = std::fs::read_dir(empty_path.path().join("third-calendar")).unwrap_err();
 
     std::fs::remove_dir_all(populated_path).unwrap();
     std::fs::remove_dir_all(empty_path).unwrap();
@@ -230,10 +224,10 @@ async fn sync_from_b() {
 
 #[tokio::test]
 async fn sync_none() {
-    let populated_path = temporary_path();
-    let empty_path = temporary_path();
-    let populated = create_populated_storage(populated_path.clone()).await;
-    let empty = create_empty_storage(empty_path.clone());
+    let populated_path = tempdir().unwrap();
+    let empty_path = tempdir().unwrap();
+    let populated = create_populated_storage(populated_path.path()).await;
+    let empty = create_empty_storage(empty_path.path());
 
     let pair = StoragePair::new(populated, empty);
     let plan = Plan::new(&pair, None).await.unwrap();
@@ -241,9 +235,9 @@ async fn sync_none() {
     let status = StatusDatabase::open_or_create(":memory:").unwrap();
     Executor::new(drop).plan(plan, &status).await.unwrap();
 
-    let _first = std::fs::read_dir(empty_path.join("first-calendar")).unwrap_err();
-    let _second = std::fs::read_dir(empty_path.join("second-calendar")).unwrap_err();
-    let _third = std::fs::read_dir(empty_path.join("third-calendar")).unwrap_err();
+    let _first = std::fs::read_dir(empty_path.path().join("first-calendar")).unwrap_err();
+    let _second = std::fs::read_dir(empty_path.path().join("second-calendar")).unwrap_err();
+    let _third = std::fs::read_dir(empty_path.path().join("third-calendar")).unwrap_err();
 
     std::fs::remove_dir_all(populated_path).unwrap();
     std::fs::remove_dir_all(empty_path).unwrap();
@@ -251,12 +245,16 @@ async fn sync_none() {
 
 #[tokio::test]
 async fn sync_deletion_from_a() {
-    let path_a = temporary_path();
-    let path_b = temporary_path();
-    create_dir(&path_a).unwrap();
-    create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::builder(path_a).build(ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::builder(path_b).build(ItemKind::Calendar));
+    let path_a = tempdir().unwrap();
+    let path_b = tempdir().unwrap();
+    let storage_a = Arc::new(
+        VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
+    let storage_b = Arc::new(
+        VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
 
     storage_a.create_collection("my-calendar").await.unwrap();
     storage_b.create_collection("my-calendar").await.unwrap();
@@ -302,12 +300,16 @@ async fn sync_deletion_from_a() {
 
 #[tokio::test]
 async fn sync_deletion_from_b() {
-    let path_a = temporary_path();
-    let path_b = temporary_path();
-    create_dir(&path_a).unwrap();
-    create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::builder(path_a).build(ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::builder(path_b).build(ItemKind::Calendar));
+    let path_a = tempdir().unwrap();
+    let path_b = tempdir().unwrap();
+    let storage_a = Arc::new(
+        VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
+    let storage_b = Arc::new(
+        VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
 
     storage_a.create_collection("my-calendar").await.unwrap();
     storage_b.create_collection("my-calendar").await.unwrap();
@@ -353,12 +355,16 @@ async fn sync_deletion_from_b() {
 
 #[tokio::test]
 async fn sync_creation_from_a() {
-    let path_a = temporary_path();
-    let path_b = temporary_path();
-    create_dir(&path_a).unwrap();
-    create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::builder(path_a).build(ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::builder(path_b).build(ItemKind::Calendar));
+    let path_a = tempdir().unwrap();
+    let path_b = tempdir().unwrap();
+    let storage_a = Arc::new(
+        VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
+    let storage_b = Arc::new(
+        VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
 
     storage_a.create_collection("my-calendar").await.unwrap();
     let item = &minimal_icalendar("First calendar event one")
@@ -386,12 +392,16 @@ async fn sync_creation_from_a() {
 
 #[tokio::test]
 async fn sync_creation_from_b() {
-    let path_a = temporary_path();
-    let path_b = temporary_path();
-    create_dir(&path_a).unwrap();
-    create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::builder(path_a).build(ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::builder(path_b).build(ItemKind::Calendar));
+    let path_a = tempdir().unwrap();
+    let path_b = tempdir().unwrap();
+    let storage_a = Arc::new(
+        VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
+    let storage_b = Arc::new(
+        VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
 
     storage_b.create_collection("my-calendar").await.unwrap();
     let item = &minimal_icalendar("First calendar event one")
@@ -419,12 +429,16 @@ async fn sync_creation_from_b() {
 
 #[tokio::test]
 async fn empty_on_empty_skip() {
-    let path_a = temporary_path();
-    let path_b = temporary_path();
-    create_dir(&path_a).unwrap();
-    create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::builder(path_a).build(ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::builder(path_b).build(ItemKind::Calendar));
+    let path_a = tempdir().unwrap();
+    let path_b = tempdir().unwrap();
+    let storage_a = Arc::new(
+        VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
+    let storage_b = Arc::new(
+        VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
 
     let first = storage_a.create_collection("first-calendar").await.unwrap();
     let item = &minimal_icalendar("First calendar event one")
@@ -456,12 +470,16 @@ async fn empty_on_empty_skip() {
 
 #[tokio::test]
 async fn empty_on_empty_sync() {
-    let path_a = temporary_path();
-    let path_b = temporary_path();
-    create_dir(&path_a).unwrap();
-    create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::builder(path_a).build(ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::builder(path_b).build(ItemKind::Calendar));
+    let path_a = tempdir().unwrap();
+    let path_b = tempdir().unwrap();
+    let storage_a = Arc::new(
+        VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
+    let storage_b = Arc::new(
+        VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
 
     let first = storage_a.create_collection("first-calendar").await.unwrap();
     let item = &minimal_icalendar("First calendar event one")
@@ -502,12 +520,16 @@ async fn empty_on_empty_sync() {
 
 #[tokio::test]
 async fn empty_on_delete_skip() {
-    let path_a = temporary_path();
-    let path_b = temporary_path();
-    create_dir(&path_a).unwrap();
-    create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::builder(path_a).build(ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::builder(path_b).build(ItemKind::Calendar));
+    let path_a = tempdir().unwrap();
+    let path_b = tempdir().unwrap();
+    let storage_a = Arc::new(
+        VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
+    let storage_b = Arc::new(
+        VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
 
     let first = storage_a.create_collection("first-calendar").await.unwrap();
 
@@ -529,12 +551,16 @@ async fn empty_on_delete_skip() {
 
 #[tokio::test]
 async fn empty_on_delete_sync() {
-    let path_a = temporary_path();
-    let path_b = temporary_path();
-    create_dir(&path_a).unwrap();
-    create_dir(&path_b).unwrap();
-    let storage_a = Arc::new(VdirStorage::builder(path_a).build(ItemKind::Calendar));
-    let storage_b = Arc::new(VdirStorage::builder(path_b).build(ItemKind::Calendar));
+    let path_a = tempdir().unwrap();
+    let path_b = tempdir().unwrap();
+    let storage_a = Arc::new(
+        VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
+    let storage_b = Arc::new(
+        VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar),
+    );
 
     let first = storage_a.create_collection("first-calendar").await.unwrap();
 

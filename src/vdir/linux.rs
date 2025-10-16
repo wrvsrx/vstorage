@@ -162,10 +162,9 @@ impl StorageMonitor for VdirMonitor {
 
 #[cfg(test)]
 mod test {
-    use std::{env::temp_dir, sync::Arc, time::Duration};
+    use std::{sync::Arc, time::Duration};
 
-    use camino::Utf8PathBuf;
-    use rand::{Rng as _, distr::Alphanumeric, rng};
+    use tempfile::tempdir;
 
     use crate::{
         base::Storage,
@@ -173,23 +172,13 @@ mod test {
         watch::Event,
     };
 
-    fn temp_path() -> Utf8PathBuf {
-        let name = rng()
-            .sample_iter(Alphanumeric)
-            .take(12)
-            .map(char::from)
-            .collect::<String>();
-        temp_dir().join(name).try_into().unwrap()
-    }
-
     #[tokio::test]
     async fn inotify_after_deletion() {
-        let path_a = temp_path();
-        // let path_b = temp_path();
+        let path_a = tempdir().unwrap();
 
-        std::fs::create_dir(&path_a).unwrap();
-        std::fs::create_dir(path_a.join("one")).unwrap();
-        let storage_a = VdirStorage::builder(path_a.clone()).build(ItemKind::Calendar);
+        std::fs::create_dir(path_a.path().join("one")).unwrap();
+        let storage_a = VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar);
         let storage_a: Arc<dyn Storage> = Arc::new(storage_a);
 
         // Interval is high enough that we shouldn't reach it
@@ -198,7 +187,7 @@ mod test {
         // Initial general event.
         assert_eq!(Event::General, monitor.next_event().await);
 
-        std::fs::remove_dir(path_a.join("one")).unwrap();
+        drop(path_a); // Removes directory;
         // Event for the directory deletion.
         let _ = tokio::time::timeout(Duration::from_secs(1), monitor.next_event()).await;
 
