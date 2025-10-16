@@ -541,6 +541,7 @@ mod tests {
     use std::{
         fs::{create_dir_all, write},
         str::FromStr,
+        time::Duration,
     };
 
     use crate::{
@@ -548,6 +549,7 @@ mod tests {
         base::{CreateItemOptions, Item, Storage},
         calendar::CalendarProperty,
         vdir::{ItemKind, VdirStorage, build_collection_path, build_item_path},
+        watch::Event,
     };
     use tempfile::tempdir;
     use tokio::fs::read_to_string;
@@ -801,5 +803,57 @@ mod tests {
         let opts = CreateItemOptions::default();
         let item_ver = storage.create_item("one", &item, opts).await.unwrap();
         assert_eq!(item_ver.href, "one/theseslashesarenotokay.ics");
+    }
+
+    #[tokio::test]
+    async fn monitor_item_deletion() {
+        let path = tempdir().unwrap();
+
+        let storage = VdirStorage::builder(path.path().to_path_buf().try_into().unwrap())
+            .build(ItemKind::Calendar);
+
+        let collection = storage.create_collection("test-calendar").await.unwrap();
+
+        let item_content = [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//test//test//EN",
+            "BEGIN:VEVENT",
+            "UID:test-event-123",
+            "DTSTAMP:20250101T120000Z",
+            "DTSTART:20250101T140000Z",
+            "SUMMARY:Test Event",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ]
+        .join("\r\n");
+        let item = item_content.into();
+        let item_version = storage
+            .create_item(collection.href(), &item, CreateItemOptions::default())
+            .await
+            .unwrap();
+
+        let mut monitor = storage.monitor(Duration::from_secs(5)).await.unwrap();
+
+        // Initial general event.
+        assert_eq!(Event::General, monitor.next_event().await);
+
+        // Delete via filesystem.
+        let item_path = path.path().join(&item_version.href);
+        std::fs::remove_file(&item_path).unwrap();
+
+        // Event should reflect deletion.
+        let event = tokio::time::timeout(Duration::from_secs(2), monitor.next_event())
+            .await
+            .unwrap();
+        match event {
+            Event::General => panic!("Expected deletion event, got general event"),
+            Event::Specific(e) => match e.kind {
+                crate::watch::EventKind::Change => {
+                    panic!("Expected deletion event, got creation event.")
+                }
+                crate::watch::EventKind::Delete => {} // OK
+            },
+        }
     }
 }

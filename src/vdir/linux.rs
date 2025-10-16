@@ -8,8 +8,8 @@ use futures_util::{
     future::{BoxFuture, Either, select},
 };
 use inotify::{EventMask, EventStream, Inotify, WatchMask};
-use log::{error, info};
-use std::{pin::pin, time::Duration};
+use log::{error, info, warn};
+use std::{collections::HashMap, pin::pin, time::Duration};
 use tokio::time::Interval;
 
 use crate::{
@@ -30,9 +30,17 @@ use super::VdirStorage;
 pub struct VdirMonitor {
     extension: String,
     timer: Interval,
-    events: Option<EventStream<Vec<u8>>>,
     // Required to re-initialise in case of failure.
     path: Utf8PathBuf,
+    watcher: Option<Watcher>,
+}
+
+struct Watcher {
+    events: EventStream<Vec<u8>>,
+    // Events filenames don't have a full path, so we need this mapping to determine the
+    // corresponding directory for reach event. Keep them as string since they need to be
+    // converted before storing them and after each read anyway.
+    watched_collections: HashMap<i32, String>,
 }
 
 impl VdirMonitor {
@@ -43,7 +51,7 @@ impl VdirMonitor {
     /// If an error occurs setting up the underlying filesystem watcher.
     pub fn new(storage: &VdirStorage, interval: Duration) -> Result<VdirMonitor> {
         // TODO: errors don't help understand the root cause.
-        let events = init_inotify(&storage.path)?;
+        let watcher = init_inotify(&storage.path)?;
 
         let mut timer = tokio::time::interval(interval);
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -51,30 +59,76 @@ impl VdirMonitor {
         Ok(VdirMonitor {
             extension: storage.extension.clone(),
             timer,
-            events: Some(events),
             path: storage.path.clone(),
+            watcher: Some(watcher),
         })
     }
 }
 
-fn init_inotify(path: &Utf8Path) -> Result<EventStream<Vec<u8>>> {
+fn init_inotify(path: &Utf8Path) -> Result<Watcher> {
     let inotify = Inotify::init().map_err(|err| Error::new(ErrorKind::Io, err))?;
+    let mut watched_collections = HashMap::new();
+
+    // Watch the storage root for collection-level changes
     inotify
         .watches()
-        .add(
-            path,
-            WatchMask::MODIFY
-                | WatchMask::CREATE
-                | WatchMask::DELETE
-                | WatchMask::CLOSE_WRITE
-                | WatchMask::MOVE,
-        )
+        .add(path, WatchMask::CREATE | WatchMask::DELETE)
         .map_err(|err| Error::new(ErrorKind::Io, err))?;
+
+    // FIXME: blocking I/O.
+
+    // Discover and watch all existing collection subdirectories
+    let entries = match std::fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(e) => return Err(ErrorKind::Io.error(e)),
+    };
+
+    for entry in entries.flatten() {
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(e) => return Err(ErrorKind::Io.error(e)),
+        };
+
+        if metadata.is_dir() {
+            match entry.file_name().into_string() {
+                Ok(file_name) => {
+                    if file_name.starts_with('.') {
+                        continue;
+                    }
+                    let collection_path = path.join(&file_name);
+                    match inotify.watches().add(
+                        &collection_path,
+                        WatchMask::MODIFY
+                            | WatchMask::CREATE
+                            | WatchMask::DELETE
+                            | WatchMask::CLOSE_WRITE
+                            | WatchMask::MOVE,
+                    ) {
+                        Ok(wd) => {
+                            info!("Watching collection: {file_name}");
+                            watched_collections.insert(wd.get_watch_descriptor_id(), file_name);
+                        }
+                        Err(err) => {
+                            warn!("Failed to watch collection {file_name}: {err}");
+                        }
+                    }
+                }
+                Err(e) => warn!(
+                    "Directory inside storage has non-UTF8 name: {}.",
+                    e.to_string_lossy()
+                ),
+            }
+        }
+    }
+
     let buf = vec![0u8; 4096]; // XXX: Review the size of this buffer.
     let events = inotify
         .into_event_stream(buf)
         .map_err(|err| Error::new(ErrorKind::Io, err))?;
-    Ok(events)
+    Ok(Watcher {
+        events,
+        watched_collections,
+    })
 }
 
 impl StorageMonitor for VdirMonitor {
@@ -82,20 +136,20 @@ impl StorageMonitor for VdirMonitor {
         Box::pin(async {
             loop {
                 // TODO: It should be possible to disable the timer.
-                let next = if let Some(ref mut n) = self.events {
-                    pin!(n.next())
+                let next = if let Some(ref mut w) = self.watcher {
+                    pin!(w.events.next())
                 } else {
                     // No inotify listener exists.
                     self.timer.tick().await;
                     match init_inotify(&self.path) {
-                        Ok(events) => {
+                        Ok(watcher) => {
                             info!("Re-initialised inotify listener");
-                            self.events = Some(events);
+                            self.watcher = Some(watcher);
                         }
                         Err(err) => {
                             // Should not happen.
                             error!("Could not re-initialise inotify: {err}");
-                            self.events = None;
+                            self.watcher = None;
                         }
                     }
                     return Event::General;
@@ -105,50 +159,69 @@ impl StorageMonitor for VdirMonitor {
                 match select(next, timeout).await {
                     Either::Left((None, _)) => unreachable!("End of stream for inotify events."),
                     Either::Left((Some(Ok(event)), _)) => {
-                        // Directory deletions trigger an Event::General due to inotify requiring
-                        // re-initialisation, so we don't consider directories in this branch.
-
                         if event.mask.contains(EventMask::Q_OVERFLOW) {
                             // TODO: drain the whole queue as well.
                             return Event::General;
                         }
+
                         let Some(name) = event.name else {
-                            return Event::General;
+                            // Event without a name is watched directory itself.
+                            // For collection-directory changes, we'll get an event from the parent.
+                            continue;
                         };
-                        if !name.as_encoded_bytes().ends_with(self.extension.as_bytes()) {
-                            continue; // Irrelevant file
-                        }
-                        let path = match name.into_string() {
+
+                        let name_str = match name.into_string() {
                             Ok(s) => s,
                             Err(os) => {
                                 error!("Event for non-UTF8 file: {}.", os.to_string_lossy());
                                 continue;
                             }
                         };
-                        return if event.mask.contains(EventMask::DELETE) {
-                            Event::Specific(SpecificEvent {
-                                href: path,
-                                kind: EventKind::Delete,
-                            })
-                        } else {
-                            Event::Specific(SpecificEvent {
-                                href: path,
-                                kind: EventKind::Change,
-                            })
-                        };
+
+                        let wd_id = event.wd.get_watch_descriptor_id();
+
+                        let watcher = self
+                            .watcher
+                            .as_ref()
+                            .expect("watcher must be Some if we got events from it");
+
+                        // Check if this event is from a watched collection
+                        if let Some(collection_name) = watcher.watched_collections.get(&wd_id) {
+                            // Event in a collection subdirectory - this is an item event
+                            if !name_str.ends_with(&format!(".{}", self.extension)) {
+                                continue; // Irrelevant file
+                            }
+                            // Construct the full href: collection/item.ics
+                            let href = format!("{collection_name}/{name_str}");
+                            return if event.mask.contains(EventMask::DELETE) {
+                                Event::Specific(SpecificEvent {
+                                    href,
+                                    kind: EventKind::Delete,
+                                })
+                            } else {
+                                Event::Specific(SpecificEvent {
+                                    href,
+                                    kind: EventKind::Change,
+                                })
+                            };
+                        }
+                        // Event at storage root - could be a new/deleted collection
+                        // For now, return General event for collection-level changes
+                        // TODO: Could add watches for newly created collections here
+                        return Event::General;
                     }
                     Either::Left((Some(Err(err)), _)) => {
                         // This branch reached when a collection is deleted locally.
                         error!("Error reading from inotify: {err}");
                         match init_inotify(&self.path) {
-                            Ok(events) => {
+                            Ok(watcher) => {
                                 info!("Re-initialised inotify listener");
-                                self.events = Some(events);
+                                self.watcher = Some(watcher);
                             }
                             Err(err) => {
                                 // Should not happen.
                                 error!("Could not re-initialise inotify: {err}");
-                                self.events = None;
+                                self.watcher = None;
                             }
                         }
                         return Event::General;

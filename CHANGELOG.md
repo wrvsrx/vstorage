@@ -3,6 +3,7 @@
 ## v0.3.1
 
 - Fix Linux Vdir watcher always forcing a full re-scan.
+- Fix Linux Vdir watcher not immediately picking up changes for items.
 
 ## v0.3.0
 
