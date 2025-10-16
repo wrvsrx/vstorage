@@ -11,7 +11,7 @@ use vstorage::ItemKind;
 use vstorage::base::{CreateItemOptions, Storage};
 use vstorage::sync::declare::{OnDelete, OnEmpty, StoragePair, SyncedCollection};
 use vstorage::sync::execute::Executor;
-use vstorage::sync::plan::{CollectionAction, ItemAction, Plan};
+use vstorage::sync::plan::{CollectionAction, ItemAction, Plan, SyncAction};
 use vstorage::sync::status::{Side, StatusDatabase};
 use vstorage::vdir::VdirStorage;
 
@@ -290,7 +290,7 @@ async fn sync_deletion_from_a() {
 
     assert!(matches!(
         plan.collection_plans[0].items[0],
-        ItemAction::Delete { side: Side::B, .. }
+        ItemAction::Sync(SyncAction::DeleteB { .. })
     ));
     Executor::new(drop).plan(plan, &status).await.unwrap();
 
@@ -345,7 +345,7 @@ async fn sync_deletion_from_b() {
 
     assert!(matches!(
         plan.collection_plans[0].items[0],
-        ItemAction::Delete { side: Side::A, .. }
+        ItemAction::Sync(SyncAction::DeleteA { .. })
     ));
     Executor::new(drop).plan(plan, &status).await.unwrap();
 
@@ -381,7 +381,7 @@ async fn sync_creation_from_a() {
 
     assert!(matches!(
         plan.collection_plans[0].items[0],
-        ItemAction::Create { side: Side::B, .. }
+        ItemAction::Sync(SyncAction::CreateInB { .. })
     ));
 
     Executor::new(drop).plan(plan, &status).await.unwrap();
@@ -418,7 +418,7 @@ async fn sync_creation_from_b() {
 
     assert!(matches!(
         plan.collection_plans[0].items[0],
-        ItemAction::Create { side: Side::A, .. }
+        ItemAction::Sync(SyncAction::CreateInA { .. })
     ));
 
     Executor::new(drop).plan(plan, &status).await.unwrap();
@@ -515,7 +515,10 @@ async fn empty_on_empty_sync() {
         .items
         .first()
         .unwrap();
-    assert!(matches!(action, ItemAction::Delete { side: Side::B, .. }));
+    assert!(matches!(
+        action,
+        ItemAction::Sync(SyncAction::DeleteB { .. })
+    ));
 }
 
 #[tokio::test]

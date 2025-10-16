@@ -137,13 +137,6 @@ pub(super) struct StatusForItem {
     pub(super) b: ItemVersion,
 }
 
-impl StatusForItem {
-    #[must_use]
-    pub fn into_item_vers(self) -> (ItemVersion, ItemVersion) {
-        (self.a, self.b)
-    }
-}
-
 pub(super) struct PropertyStatus {
     // The name of the property
     pub(super) property: String,

@@ -98,11 +98,15 @@ impl std::fmt::Display for SomeAction {
 mod test {
     use std::backtrace::Backtrace;
 
-    use crate::sync::{
-        error::SomeAction,
-        execute::ExecutionError,
-        plan::{CollectionAction, ItemAction, ResolvedMapping},
-        status::{ItemState, Side},
+    use crate::{
+        Etag,
+        base::Item,
+        sync::{
+            error::SomeAction,
+            execute::ExecutionError,
+            plan::{CollectionAction, ItemAction, ItemWithData, ResolvedMapping, SyncAction},
+            status::Side,
+        },
     };
 
     use super::SyncError;
@@ -110,18 +114,18 @@ mod test {
     #[test]
     fn test_syncerror_item_display() {
         let err = SyncError {
-            action: SomeAction::Item(Box::from(ItemAction::Create {
-                side: Side::A,
-                source: ItemState {
+            action: SomeAction::Item(Box::from(ItemAction::Sync(SyncAction::CreateInA {
+                source_b: ItemWithData {
                     href: "/path/to/some/file.vcf".into(),
                     uid: "d99ed506-dceb-49f2-a1c9-efa63c68acd0".into(),
-                    etag: "123890".into(),
+                    etag: Etag::from("123890"),
                     hash: "0000000000000000000000000000000000000000000000000000000000000000"
                         .parse()
                         .unwrap(),
-                    data: None,
+                    data: Item::from("BEGIN:VCARD\r\nEND:VCARD\r\n".to_string()),
                 },
-            })),
+                collection_a: "/collection/".into(),
+            }))),
             error: ExecutionError::Storage(crate::Error {
                 kind: crate::ErrorKind::AccessDenied,
                 source: Some(Box::from(std::io::Error::new(

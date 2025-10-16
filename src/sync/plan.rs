@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use log::{debug, warn};
 
-use crate::base::{FetchedItem, ItemHash, ItemVersion, Property, Storage};
+use crate::base::{FetchedItem, Item, ItemHash, ItemVersion, Property, Storage};
 use crate::disco::{DiscoveredCollection, Discovery};
 use crate::sync::declare::StoragePair;
 use crate::{CollectionId, ErrorKind, Href};
@@ -479,7 +479,9 @@ impl CollectionPlan {
                     _ => None,
                 };
 
-                Ok(ItemAction::for_item(item_a, item_b, previous, uid))
+                Ok(ItemAction::for_item(
+                    item_a, item_b, previous, uid, &mapping,
+                ))
             })
             .filter_map(Result::transpose)
             .collect::<Result<Vec<_>, PlanError>>()?;
@@ -523,6 +525,48 @@ impl CollectionPlan {
     }
 }
 
+/// Item state with data present.
+#[derive(PartialEq, Debug, Clone)]
+pub struct ItemWithData {
+    /// Path to the item.
+    pub href: Href,
+    /// UID of the item.
+    pub uid: String,
+    /// Etag of the item.
+    pub etag: crate::Etag,
+    /// Normalised hash of the item.
+    pub hash: ItemHash,
+    /// Data for this version of the item.
+    pub data: Item,
+}
+
+impl ItemWithData {
+    /// Create an [`ItemVersion`] by copying the `href` and `etag`.
+    #[must_use]
+    pub fn to_item_ver(&self) -> ItemVersion {
+        ItemVersion {
+            href: self.href.clone(),
+            etag: self.etag.clone(),
+        }
+    }
+}
+
+impl From<ItemWithData> for ItemVersion {
+    fn from(value: ItemWithData) -> Self {
+        ItemVersion {
+            href: value.href,
+            etag: value.etag,
+        }
+    }
+}
+
+/// Type-safe wrapper for item versions, ensuring consistent A/B ordering.
+#[derive(PartialEq, Debug, Clone)]
+pub struct StatusVersions {
+    pub a: ItemVersion,
+    pub b: ItemVersion,
+}
+
 /// Operation to execute on an item during synchronising.
 ///
 /// These actions contain all data necessary to execute them and update the status database. They
@@ -531,160 +575,223 @@ impl CollectionPlan {
 // TODO: they could contain an `Arc<ResolvedMapping>`, which makes them standalone.
 #[derive(PartialEq, Debug, Clone)]
 pub enum ItemAction {
+    /// Only updates the status database, no storage operations needed.
+    StatusOnly(StatusAction),
+    /// Performs a sync operation and updates the status database.
+    Sync(SyncAction),
+    /// Conflict that needs to be resolved externally.
+    Conflict(ConflictInfo),
+}
+
+/// Actions that only affect the status database.
+#[derive(PartialEq, Debug, Clone)]
+pub enum StatusAction {
     /// Item is new and identical on both sides.
-    SaveToStatus {
-        a: ItemVersion,
-        b: ItemVersion,
+    Insert {
         uid: String,
         hash: ItemHash,
+        versions: StatusVersions,
     },
-    /// Update the status DB.
-    ///
-    /// Item has changed on both sides, but remains in sync. The `old` field contains data to
-    /// update the status db atomically.
-    UpdateStatus {
+    /// Item has changed on both sides but remains in sync.
+    Update {
         hash: ItemHash,
-        old: (ItemVersion, ItemVersion),
-        new: (ItemVersion, ItemVersion),
+        old: StatusVersions,
+        new: StatusVersions,
     },
     /// Item is gone from both sides but still present in status db.
-    ClearStatus {
-        /// The UID of the item when it was last seen.
-        // TODO: if the item moved on both sides, does this still make sense?
-        uid: String,
+    Clear { uid: String },
+}
+
+/// Sync operations with directional clarity.
+///
+/// Each variant explicitly names which side is being modified (A or B), eliminating
+/// the need for runtime side matching during execution.
+#[derive(PartialEq, Debug, Clone)]
+pub enum SyncAction {
+    /// Create item in storage A from source in storage B.
+    CreateInA {
+        source_b: ItemWithData,
+        collection_a: Href,
     },
-    Create {
-        side: Side,
-        source: ItemState,
+    /// Create item in storage B from source in storage A.
+    CreateInB {
+        source_a: ItemWithData,
+        collection_b: Href,
     },
-    /// Update an item with data from the other side.
-    ///
-    /// The `old` field contains data to update the status db atomically.
-    Update {
-        side: Side,
-        source: ItemState,
-        target: ItemVersion,
-        old: (ItemVersion, ItemVersion),
+    /// Update item in storage A with data from storage B.
+    UpdateA {
+        source_b: ItemWithData,
+        target_a: ItemVersion,
+        old: StatusVersions,
     },
-    Delete {
-        side: Side,
-        target: ItemVersion,
-        uid: String,
+    /// Update item in storage B with data from storage A.
+    UpdateB {
+        source_a: ItemWithData,
+        target_b: ItemVersion,
+        old: StatusVersions,
     },
-    /// Item is in conflict which needs to be resolved externally.
-    Conflict {
-        a: ItemState,
-        b: ItemState,
-        // Data for the previous version, in case this is not new.
-        old: Option<(ItemVersion, ItemVersion)>,
-    },
+    /// Delete item from storage A.
+    DeleteA { target_a: ItemVersion, uid: String },
+    /// Delete item from storage B.
+    DeleteB { target_b: ItemVersion, uid: String },
+}
+
+/// Conflict information for items that have diverged.
+#[derive(PartialEq, Debug, Clone)]
+pub struct ConflictInfo {
+    pub a: ItemState,
+    pub b: ItemState,
+    pub old: Option<StatusVersions>,
+    pub collection_a: Href,
+    pub collection_b: Href,
+}
+
+/// Convert `ItemState` to `ItemWithData`.
+///
+/// # Panics
+///
+/// Panics if data is not present. This indicates a programming error - all items should have
+/// data loaded during the planning phase.
+fn ensure_item_data(state: &ItemState) -> ItemWithData {
+    ItemWithData {
+        href: state.href.clone(),
+        uid: state.uid.clone(),
+        etag: state.etag.clone(),
+        hash: state.hash.clone(),
+        data: state
+            .data
+            .clone()
+            .expect("Item data must be present during planning"),
+    }
 }
 
 impl ItemAction {
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     fn for_item(
         current_a: Option<&ItemState>,
         current_b: Option<&ItemState>,
         previous: Option<StatusForItem>,
         uid: &str,
+        mapping: &ResolvedMapping,
     ) -> Option<ItemAction> {
         match (current_a, current_b, previous) {
             (None, None, None) => unreachable!("no action for item that doesn't exist anywhere"),
-            (None, None, Some(_)) => Some(ItemAction::ClearStatus {
+            (None, None, Some(_)) => Some(ItemAction::StatusOnly(StatusAction::Clear {
                 uid: uid.to_string(),
-            }),
-            (None, Some(b), None) => Some(ItemAction::Create {
-                side: Side::A,
-                source: b.clone(),
-            }),
+            })),
+            (None, Some(b), None) => Some(ItemAction::Sync(SyncAction::CreateInA {
+                source_b: ensure_item_data(b),
+                collection_a: mapping.a().href().clone(),
+            })),
             (None, Some(b), Some(prev)) => {
                 if b.hash == prev.hash {
-                    Some(ItemAction::Delete {
-                        side: Side::B,
-                        target: b.to_item_ver(),
+                    // B hasn't changed → delete from B
+                    Some(ItemAction::Sync(SyncAction::DeleteB {
+                        target_b: b.to_item_ver(),
                         uid: b.uid.clone(),
-                    })
+                    }))
                 } else {
-                    warn!("Item deleted in A but changed B: {}.", b.uid);
-                    Some(ItemAction::Create {
-                        side: Side::A,
-                        source: b.clone(),
-                    })
+                    warn!("Item deleted in A but changed in B: {}.", b.uid);
+                    Some(ItemAction::Sync(SyncAction::CreateInA {
+                        source_b: ensure_item_data(b),
+                        collection_a: mapping.a().href().clone(),
+                    }))
                 }
             }
-            (Some(a), None, None) => Some(ItemAction::Create {
-                side: Side::B,
-                source: a.clone(),
-            }),
+            (Some(a), None, None) => Some(ItemAction::Sync(SyncAction::CreateInB {
+                source_a: ensure_item_data(a),
+                collection_b: mapping.b().href().clone(),
+            })),
             (Some(a), None, Some(prev)) => {
                 if a.hash == prev.hash {
-                    Some(ItemAction::Delete {
-                        side: Side::A,
-                        target: a.to_item_ver(),
+                    Some(ItemAction::Sync(SyncAction::DeleteA {
+                        target_a: a.to_item_ver(),
                         uid: a.uid.clone(),
-                    })
+                    }))
                 } else {
-                    warn!("Item deleted in B but changed A: {}.", a.uid);
-                    Some(ItemAction::Create {
-                        side: Side::B,
-                        source: a.clone(),
-                    })
+                    warn!("Item deleted in B but changed in A: {}.", a.uid);
+                    Some(ItemAction::Sync(SyncAction::CreateInB {
+                        source_a: ensure_item_data(a),
+                        collection_b: mapping.b().href().clone(),
+                    }))
                 }
             }
+
             (Some(a), Some(b), Some(prev)) => {
                 if a.hash == b.hash {
                     // Item is equivalent on both sides.
                     if a.hash != prev.hash || *a != prev.a || *b != prev.b {
                         // If content, href or etag have changed, then update the status.
                         // This prevents fetching the item until it changes again.
-                        Some(ItemAction::UpdateStatus {
+                        Some(ItemAction::StatusOnly(StatusAction::Update {
                             hash: a.hash.clone(),
-                            old: prev.into_item_vers(),
-                            new: (a.to_item_ver(), b.to_item_ver()),
-                        })
+                            old: StatusVersions {
+                                a: prev.a,
+                                b: prev.b,
+                            },
+                            new: StatusVersions {
+                                a: a.to_item_ver(),
+                                b: b.to_item_ver(),
+                            },
+                        }))
                     } else {
-                        // Item is identical, has not moved and Etag has not changed.
+                        // Item is identical, has not moved, and Etag has not changed.
                         None
                     }
                 } else if a.hash == prev.hash {
-                    // Side A has not changed
-                    Some(ItemAction::Update {
-                        side: Side::A,
-                        source: b.clone(),
-                        target: a.to_item_ver(),
-                        old: prev.into_item_vers(),
-                    })
+                    // Side A has not changed.
+                    Some(ItemAction::Sync(SyncAction::UpdateA {
+                        source_b: ensure_item_data(b),
+                        target_a: a.to_item_ver(),
+                        old: StatusVersions {
+                            a: prev.a,
+                            b: prev.b,
+                        },
+                    }))
                 } else if b.hash == prev.hash {
-                    // Side B has not changed
-                    Some(ItemAction::Update {
-                        side: Side::B,
-                        source: a.clone(),
-                        target: b.to_item_ver(),
-                        old: prev.into_item_vers(),
-                    })
+                    // Side B has not changed.
+                    Some(ItemAction::Sync(SyncAction::UpdateB {
+                        source_a: ensure_item_data(a),
+                        target_b: b.to_item_ver(),
+                        old: StatusVersions {
+                            a: prev.a,
+                            b: prev.b,
+                        },
+                    }))
                 } else {
                     // Both sides have changed
-                    Some(ItemAction::Conflict {
+                    Some(ItemAction::Conflict(ConflictInfo {
                         a: a.clone(),
                         b: b.clone(),
-                        old: Some(prev.into_item_vers()),
-                    })
+                        old: Some(StatusVersions {
+                            a: prev.a,
+                            b: prev.b,
+                        }),
+                        collection_a: mapping.a().href().clone(),
+                        collection_b: mapping.b().href().clone(),
+                    }))
                 }
             }
+
             (Some(a), Some(b), None) => {
                 if a.hash == b.hash {
-                    Some(ItemAction::SaveToStatus {
-                        a: a.to_item_ver(),
-                        b: b.to_item_ver(),
+                    Some(ItemAction::StatusOnly(StatusAction::Insert {
                         uid: a.uid.clone(),
                         hash: a.hash.clone(),
-                    })
+                        versions: StatusVersions {
+                            a: a.to_item_ver(),
+                            b: b.to_item_ver(),
+                        },
+                    }))
                 } else {
-                    Some(ItemAction::Conflict {
+                    Some(ItemAction::Conflict(ConflictInfo {
                         a: a.clone(),
                         b: b.clone(),
                         old: None,
-                    })
+                        collection_a: mapping.a().href().clone(),
+                        collection_b: mapping.b().href().clone(),
+                    }))
                 }
             }
         }
@@ -694,17 +801,16 @@ impl ItemAction {
     #[must_use]
     pub fn keep_a(self) -> Self {
         match self {
-            ItemAction::Conflict { a, b, old } => match old {
-                Some((old_a, old_b)) => ItemAction::Update {
-                    side: Side::B,
-                    source: a,
-                    target: b.into(),
-                    old: (old_a, old_b),
-                },
-                None => ItemAction::Create {
-                    side: Side::B,
-                    source: a,
-                },
+            ItemAction::Conflict(conflict) => match conflict.old {
+                Some(old) => ItemAction::Sync(SyncAction::UpdateB {
+                    source_a: ensure_item_data(&conflict.a),
+                    target_b: conflict.b.into(),
+                    old,
+                }),
+                None => ItemAction::Sync(SyncAction::CreateInB {
+                    source_a: ensure_item_data(&conflict.a),
+                    collection_b: conflict.collection_b,
+                }),
             },
             other => other,
         }
@@ -714,17 +820,16 @@ impl ItemAction {
     #[must_use]
     pub fn keep_b(self) -> Self {
         match self {
-            ItemAction::Conflict { a, b, old } => match old {
-                Some((old_a, old_b)) => ItemAction::Update {
-                    side: Side::A,
-                    source: b,
-                    target: a.into(),
-                    old: (old_a, old_b),
-                },
-                None => ItemAction::Create {
-                    side: Side::A,
-                    source: b,
-                },
+            ItemAction::Conflict(conflict) => match conflict.old {
+                Some(old) => ItemAction::Sync(SyncAction::UpdateA {
+                    source_b: ensure_item_data(&conflict.b),
+                    target_a: conflict.a.into(),
+                    old,
+                }),
+                None => ItemAction::Sync(SyncAction::CreateInA {
+                    source_b: ensure_item_data(&conflict.b),
+                    collection_a: conflict.collection_a,
+                }),
             },
             other => other,
         }
@@ -735,22 +840,45 @@ impl std::fmt::Display for ItemAction {
     /// This function is mostly implemented to be used for error reporting.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ItemAction::SaveToStatus { uid, .. } => write!(f, "save to status (uid: {uid})"),
-            ItemAction::UpdateStatus { old, .. } => {
-                write!(f, "update in status (a.href: {})", old.0.href)
+            ItemAction::StatusOnly(action) => write!(f, "{action}"),
+            ItemAction::Sync(action) => write!(f, "{action}"),
+            ItemAction::Conflict(conflict) => write!(f, "conflict (uid: {})", conflict.a.uid),
+        }
+    }
+}
+
+impl std::fmt::Display for StatusAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StatusAction::Insert { uid, .. } => write!(f, "save to status (uid: {uid})"),
+            StatusAction::Update { old, .. } => {
+                write!(f, "update in status (a.href: {})", old.a.href)
             }
-            ItemAction::ClearStatus { uid } => write!(f, "clear from status (uid: {uid})"),
-            ItemAction::Create { side, source } => {
-                write!(f, "create in storage {} (uid: {})", side, source.uid)
+            StatusAction::Clear { uid } => write!(f, "clear from status (uid: {uid})"),
+        }
+    }
+}
+
+impl std::fmt::Display for SyncAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SyncAction::CreateInA { source_b, .. } => {
+                write!(f, "create in storage a (uid: {})", source_b.uid)
             }
-            ItemAction::Update { source, side, .. } => {
-                write!(f, "update in storage {side} (href: {})", source.href)
+            SyncAction::CreateInB { source_a, .. } => {
+                write!(f, "create in storage b (uid: {})", source_a.uid)
             }
-            ItemAction::Delete { side, uid, .. } => {
-                write!(f, "delete in storage {side} (uid: {uid})")
+            SyncAction::UpdateA { source_b, .. } => {
+                write!(f, "update in storage a (href: {})", source_b.href)
             }
-            ItemAction::Conflict { a, .. } => {
-                write!(f, "conflict (uid: {})", a.uid)
+            SyncAction::UpdateB { source_a, .. } => {
+                write!(f, "update in storage b (href: {})", source_a.href)
+            }
+            SyncAction::DeleteA { uid, .. } => {
+                write!(f, "delete in storage a (uid: {uid})")
+            }
+            SyncAction::DeleteB { uid, .. } => {
+                write!(f, "delete in storage b (uid: {uid})")
             }
         }
     }
