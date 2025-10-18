@@ -156,7 +156,8 @@ where
 
     async fn create_collection(&self, href: &str) -> Result<Collection> {
         self.client
-            .create_calendar(href)
+            // TODO: support different item types.
+            .create_calendar(href, &[])
             .await
             .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?;
         Ok(Collection::new(href.to_string()))
