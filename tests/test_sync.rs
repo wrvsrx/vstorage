@@ -43,8 +43,9 @@ fn minimal_icalendar(summary: &str) -> anyhow::Result<String> {
 
 /// Create a storage with three calendars each one with a single event.
 async fn create_populated_storage(path: &Path) -> Arc<dyn Storage> {
-    let storage =
-        VdirStorage::builder(path.to_path_buf().try_into().unwrap()).build(ItemKind::Calendar);
+    let storage = VdirStorage::builder(path.to_path_buf().try_into().unwrap())
+        .unwrap()
+        .build(ItemKind::Calendar);
 
     let first = storage.create_collection("first-calendar").await.unwrap();
     let item = &minimal_icalendar("First calendar event one")
@@ -94,8 +95,9 @@ async fn create_populated_storage(path: &Path) -> Arc<dyn Storage> {
 }
 
 fn create_empty_storage(path: &Path) -> Arc<dyn Storage> {
-    let storage =
-        VdirStorage::builder(path.to_path_buf().try_into().unwrap()).build(ItemKind::Calendar);
+    let storage = VdirStorage::builder(path.to_path_buf().try_into().unwrap())
+        .unwrap()
+        .build(ItemKind::Calendar);
     Arc::new(storage)
 }
 
@@ -249,10 +251,12 @@ async fn sync_deletion_from_a() {
     let path_b = tempdir().unwrap();
     let storage_a = Arc::new(
         VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
     let storage_b = Arc::new(
         VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
 
@@ -304,10 +308,12 @@ async fn sync_deletion_from_b() {
     let path_b = tempdir().unwrap();
     let storage_a = Arc::new(
         VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
     let storage_b = Arc::new(
         VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
 
@@ -359,10 +365,12 @@ async fn sync_creation_from_a() {
     let path_b = tempdir().unwrap();
     let storage_a = Arc::new(
         VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
     let storage_b = Arc::new(
         VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
 
@@ -396,10 +404,12 @@ async fn sync_creation_from_b() {
     let path_b = tempdir().unwrap();
     let storage_a = Arc::new(
         VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
     let storage_b = Arc::new(
         VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
 
@@ -433,10 +443,12 @@ async fn empty_on_empty_skip() {
     let path_b = tempdir().unwrap();
     let storage_a = Arc::new(
         VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
     let storage_b = Arc::new(
         VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
 
@@ -474,10 +486,12 @@ async fn empty_on_empty_sync() {
     let path_b = tempdir().unwrap();
     let storage_a = Arc::new(
         VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
     let storage_b = Arc::new(
         VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
 
@@ -527,10 +541,12 @@ async fn empty_on_delete_skip() {
     let path_b = tempdir().unwrap();
     let storage_a = Arc::new(
         VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
     let storage_b = Arc::new(
         VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
 
@@ -558,10 +574,12 @@ async fn empty_on_delete_sync() {
     let path_b = tempdir().unwrap();
     let storage_a = Arc::new(
         VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
     let storage_b = Arc::new(
         VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar),
     );
 

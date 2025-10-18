@@ -361,12 +361,21 @@ impl Storage for VdirStorage {
 
 impl VdirStorage {
     /// Create a new builder for this storage type.
-    #[must_use]
-    pub fn builder(path: Utf8PathBuf) -> VdirStorageBuilder {
-        VdirStorageBuilder {
+    ///
+    /// # Errors
+    ///
+    /// If the input path is not an absolute path.
+    pub fn builder(path: Utf8PathBuf) -> Result<VdirStorageBuilder> {
+        if !path.is_absolute() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "VdirStorage must be created with absolute path",
+            ));
+        }
+        Ok(VdirStorageBuilder {
             path,
             extension: None,
-        }
+        })
     }
 
     fn property_filename(&self, property: Property) -> Result<&str> {
@@ -559,6 +568,7 @@ mod tests {
         let dir = tempdir().unwrap();
 
         let storage = VdirStorage::builder(dir.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar);
         let collection = storage.create_collection("test").await.unwrap();
         let displayname = storage
@@ -573,6 +583,7 @@ mod tests {
     async fn path_concatenation() {
         let dir = tempdir().unwrap();
         let storage = VdirStorage::builder(dir.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar);
 
         let collection_name = "one";
@@ -622,6 +633,7 @@ mod tests {
     async fn missing_paths() {
         let dir = tempdir().unwrap();
         let storage = VdirStorage::builder(dir.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar);
 
         let missing_collection = "two";
@@ -636,6 +648,7 @@ mod tests {
     async fn write_read_colour() {
         let dir = tempdir().unwrap();
         let storage = VdirStorage::builder(dir.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar);
 
         let collection_name = "one";
@@ -658,6 +671,7 @@ mod tests {
     async fn read_missing_description() {
         let dir = tempdir().unwrap();
         let storage = VdirStorage::builder(dir.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar);
 
         let collection_name = "one";
@@ -675,6 +689,7 @@ mod tests {
     async fn write_and_read_description() {
         let dir = tempdir().unwrap();
         let storage = VdirStorage::builder(dir.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar);
 
         let collection_name = "one";
@@ -706,6 +721,7 @@ mod tests {
     async fn href_for_collection_id() {
         let dir = tempdir().unwrap();
         let storage = VdirStorage::builder(dir.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar);
 
         let collection_id = CollectionId::from_str("one").unwrap();
@@ -758,6 +774,7 @@ mod tests {
     async fn only_safe_chars_in_filenames() {
         let dir = tempdir().unwrap();
         let storage = VdirStorage::builder(dir.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar);
 
         let valid = [
@@ -785,6 +802,7 @@ mod tests {
     async fn only_unsafe_chars_in_filenames() {
         let dir = tempdir().unwrap();
         let storage = VdirStorage::builder(dir.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar);
 
         let valid = [
@@ -810,6 +828,7 @@ mod tests {
         let path = tempdir().unwrap();
 
         let storage = VdirStorage::builder(path.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar);
 
         let collection = storage.create_collection("test-calendar").await.unwrap();

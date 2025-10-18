@@ -251,6 +251,7 @@ mod test {
 
         std::fs::create_dir(path_a.path().join("one")).unwrap();
         let storage_a = VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
             .build(ItemKind::Calendar);
         let storage_a: Arc<dyn Storage> = Arc::new(storage_a);
 
