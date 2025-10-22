@@ -83,10 +83,11 @@ impl SyncedCollection {
 /// New pairs can be created via [`StoragePair::new`].
 ///
 /// [`Plan`]: crate::sync::plan::Plan
+#[derive(Clone)]
 pub struct StoragePair {
     pub(super) storage_a: Arc<dyn Storage>,
     pub(super) storage_b: Arc<dyn Storage>,
-    pub(super) mappings: Vec<SyncedCollection>,
+    pub(super) mappings: Arc<Vec<SyncedCollection>>,
     pub(super) all_from_a: bool,
     pub(super) all_from_b: bool,
     pub(super) on_empty: OnEmpty,
@@ -103,7 +104,7 @@ impl StoragePair {
         StoragePair {
             storage_a,
             storage_b,
-            mappings: Vec::new(),
+            mappings: Arc::default(),
             all_from_a: false,
             all_from_b: false,
             on_empty: OnEmpty::Skip,
@@ -114,7 +115,10 @@ impl StoragePair {
     /// Include the specified mapping when synchronising.
     #[must_use]
     pub fn with_mapping(mut self, mapping: SyncedCollection) -> Self {
-        self.mappings.push(mapping);
+        // Cloning should never happen in typical usage.
+        let mut mappings = Arc::unwrap_or_clone(self.mappings);
+        mappings.push(mapping);
+        self.mappings = Arc::from(mappings);
         self
     }
 
@@ -164,7 +168,7 @@ impl StoragePair {
 }
 
 /// Action to take when a collection has been emptied on one side.
-#[derive(Debug, PartialEq, Default)]
+#[derive(Debug, PartialEq, Default, Clone, Copy)]
 pub enum OnEmpty {
     /// Skip synchronising this pair of collecitons.
     #[default]
@@ -174,7 +178,7 @@ pub enum OnEmpty {
 }
 
 /// Action to take when a collection has been deleted on one side.
-#[derive(Debug, PartialEq, Default)]
+#[derive(Debug, PartialEq, Default, Clone, Copy)]
 pub enum OnDelete {
     /// Skip synchronising this collection.
     Skip,
