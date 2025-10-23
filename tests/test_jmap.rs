@@ -308,7 +308,7 @@ mod jmap_tests {
             .await
             .unwrap();
 
-        // Wait a moment for synchronization (if needed)
+        // Wait a moment for synchronisation (if needed)
         sleep(Duration::from_millis(500)).await;
 
         // Fetch the same event via CalDAV.

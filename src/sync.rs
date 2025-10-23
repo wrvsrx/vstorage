@@ -22,7 +22,7 @@
 //!   to reflect which items exist on both side and their metadata. This will be used on the next
 //!   cycle to understand which items have changed on which sides.
 //!
-//! The synchronization algorithm is based on [the algorithm from the original vdirsyncer][orig].
+//! The synchronisation algorithm is based on [the algorithm from the original vdirsyncer][orig].
 //!
 //! [orig]: https://unterwaditzer.net/2016/sync-algorithm.html
 //! [`ItemAction::Conflict`]: crate::sync::plan::ItemAction::Conflict
