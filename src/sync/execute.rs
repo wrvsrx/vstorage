@@ -4,29 +4,37 @@
 
 //! See [`Executor`] as the main type in this module.
 
-use log::{debug, error, info, warn};
+use std::sync::Arc;
+
+use futures_util::stream::{Stream, StreamExt, TryStreamExt};
+use log::{debug, error, warn};
 
 use crate::{
     CollectionId, Href,
     base::{CreateItemOptions, ItemVersion, Storage},
     disco::DiscoveredCollection,
+    sync::{
+        operation::{CreateInA, CreateInB, StatusOnly},
+        ordering::CompletionDroppedError,
+    },
 };
 
 use super::{
     error::SyncError,
-    plan::{
-        CollectionAction, CollectionPlan, ItemAction, Plan, PropertyAction, PropertyPlan,
-        ResolvedMapping, StatusAction, SyncAction,
-    },
+    operation::{CollectionOp, ItemOp, Operation, PropertyOp},
+    plan::{PlanError, ResolvedMapping, StatusAction},
     status::{MappingUid, Side, StatusDatabase, StatusError},
 };
 
-/// Context for executing actions, reducing parameter passing.
-struct ExecutionContext<'a> {
-    storage_a: &'a dyn Storage,
-    storage_b: &'a dyn Storage,
-    status: &'a StatusDatabase,
-    mapping_uid: MappingUid,
+enum StreamError {
+    Planning(PlanError),
+    Status(StatusError),
+}
+
+impl From<StatusError> for StreamError {
+    fn from(e: StatusError) -> Self {
+        StreamError::Status(e)
+    }
 }
 
 /// Executes a plan or individual actions.
@@ -40,164 +48,333 @@ pub struct Executor {
 impl Executor {
     /// Create a new instance.
     ///
-    /// Use the given `on_error` function to handle non-fatal errors. See [`Executor::plan`] for
-    /// further details on error handling.
+    /// Use the given `on_error` function to handle non-fatal errors during execution.
+    /// Non-fatal errors occur during storage operations (e.g., creating items), while
+    /// fatal errors occur when interacting with the status database.
     pub fn new(on_error: fn(SyncError)) -> Executor {
         Executor { on_error }
     }
 
-    /// Executes a whole plan.
+    /// Executes a stream of operations with controlled concurrency.
     ///
     /// # Errors
     ///
     /// Returns `Err(_)` if a fatal error occurred when interacting with the status database. Fatal
-    /// errors are errors that occur when interacting with the status database, which tracks the
-    /// current state of multiple storages. When a fatal error occurs, neither the status database
-    /// nor the `Executor` instance should be re-used until the underlying issue is resolved.
+    /// errors are errors that occur when interacting with the status database. When a fatal error
+    /// occurs, neither the status database nor the `Executor` instance should be re-used until the
+    /// underlying issue is resolved.
     ///
-    /// When a non-fatal error occurs, the `on_error` shall be invoked. E.g.: when the plan
-    /// requires creating many items, if a single item fails, the error for this operation is
-    /// passed to the `on_error` function, while the overall operation continues. This allows
-    /// handling individual errors (e.g.: displaying them to a user) without interrupting the
-    /// operation or having to wait for the completion of the entire operation.
-    pub async fn plan(&self, plan: Plan, status: &StatusDatabase) -> Result<(), StatusError> {
-        let storage_a = plan.storage_a.as_ref();
-        let storage_b = plan.storage_b.as_ref();
+    /// When a non-fatal error occurs, the `on_error` callback is invoked. This allows handling
+    /// individual errors without interrupting the overall operation.
+    pub async fn execute_stream(
+        &self,
+        storage_a: Arc<dyn Storage>,
+        storage_b: Arc<dyn Storage>,
+        operations: impl Stream<Item = Result<Operation, PlanError>>,
+        status: &StatusDatabase,
+        concurrency: usize,
+    ) -> Result<Result<(), ExecutionError>, StatusError> {
+        let a_storage: &dyn Storage = &*storage_a;
+        let b_storage: &dyn Storage = &*storage_b;
 
-        // Clear these first, since they might conflict with a new mapping.
-        if !plan.stale_collections.is_empty() {
-            info!("Flushing stale collections: {:?}", plan.stale_collections);
-            status.flush_stale_mappings(plan.stale_collections)?;
+        // Run everything in one big pipeline.
+        let result = operations
+            .map(|item| item.map_err(StreamError::Planning))
+            .try_for_each_concurrent(concurrency, |operation| async {
+                self.execute_operation(operation, a_storage, b_storage, status)
+                    .await
+                    .map_err(StreamError::Status)
+            })
+            .await;
+
+        match result {
+            Ok(()) => Ok(Ok(())),
+            Err(StreamError::Planning(plan_err)) => Ok(Err(ExecutionError::Planning(plan_err))),
+            Err(StreamError::Status(status_err)) => Err(status_err),
         }
-
-        for plan in plan.collection_plans {
-            let CollectionPlan {
-                action,
-                items,
-                properties,
-                mapping,
-            } = plan;
-
-            // Only executes creation or update actions. Deletions are done after item actions.
-            let (mapping_uid, side_to_delete) = match self
-                .collection(&action, status, &mapping, storage_a, storage_b)
-                .await?
-            {
-                Ok((m, s)) => (m, s),
-                Err(err) => {
-                    (self.on_error)(SyncError::collection(action, mapping, err));
-                    continue;
-                }
-            };
-
-            for item in items {
-                self.item(item, storage_a, storage_b, status, mapping_uid)
-                    .await?;
-            }
-
-            for prop in properties {
-                self.property(prop, storage_a, storage_b, status, mapping_uid, &mapping)
-                    .await?;
-            }
-
-            if let Some(side) = side_to_delete {
-                // Presumably, item operations deleted all items. If another client created new items,
-                // then the collection won't be empty and deletion will (rightfully) fail.
-                let (storage, href) = match side {
-                    Side::A => (storage_a, mapping.a().href()),
-                    Side::B => (storage_b, mapping.b().href()),
-                };
-                if let Err(err) = delete_collection(href, status, storage, mapping_uid).await? {
-                    let action = CollectionAction::Delete(mapping_uid, side);
-                    (self.on_error)(SyncError::collection(action, mapping, err));
-                }
-            }
-        }
-
-        Ok(())
     }
 
-    /// Execute this collection's action.
+    /// Execute a single operation.
     ///
-    /// Returns the [`MappingUid`] for this collection and the side that needs to be deleted, if
-    /// any.
+    /// Dispatches to the appropriate handler based on operation type.
     ///
     /// # Errors
     ///
-    /// - Returns `Err(_)` if a fatal error occurred when interacting with the status database.
-    /// - Returns `Ok(Err(_))` in case of non-fatal error.
-    async fn collection(
+    /// Returns `Err(_)` if a fatal error occurred when interacting with the status database.
+    async fn execute_operation(
         &self,
-        action: &CollectionAction,
-        status: &StatusDatabase,
-        mapping: &ResolvedMapping,
+        operation: Operation,
         storage_a: &dyn Storage,
         storage_b: &dyn Storage,
-    ) -> Result<Result<(MappingUid, Option<Side>), ExecutionError>, StatusError> {
-        let a = mapping.a();
-        let b = mapping.b();
-        match action {
-            CollectionAction::NoAction(mapping_uid) => Ok(Ok((*mapping_uid, None))),
-            CollectionAction::SaveToStatus => status
-                .get_or_add_collection(a.href(), b.href())
-                .map(|uid| Ok((uid, None))),
-            CollectionAction::CreateInOne(side) => {
+        status: &StatusDatabase,
+    ) -> Result<(), StatusError> {
+        match operation {
+            Operation::FlushStaleMappings { stale_uids } => status.flush_stale_mappings(stale_uids),
+            Operation::Collection(op) => {
+                self.execute_collection_op(op, storage_a, storage_b, status)
+                    .await
+            }
+            Operation::Item(op) => self.execute_item_op(op, storage_a, storage_b, status).await,
+            Operation::Property(op) => {
+                self.execute_property_op(op, storage_a, storage_b, status)
+                    .await
+            }
+        }
+    }
+
+    /// Execute a collection operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err(_)` if a fatal error occurred when interacting with the status database.
+    async fn execute_collection_op(
+        &self,
+        op: CollectionOp,
+        storage_a: &dyn Storage,
+        storage_b: &dyn Storage,
+        status: &StatusDatabase,
+    ) -> Result<(), StatusError> {
+        match &op {
+            CollectionOp::NoAction { .. } => Ok(()),
+            CollectionOp::SaveToStatus {
+                mapping,
+                completion,
+            } => {
+                let uid = status.get_or_add_collection(mapping.a().href(), mapping.b().href())?;
+                if completion.complete(uid).is_err() {
+                    error!("Failed to signal completion; all waiters dropped!?");
+                }
+                Ok(())
+            }
+            CollectionOp::CreateInOne {
+                mapping,
+                side,
+                completion,
+            } => {
                 let storage = match side {
                     Side::A => storage_a,
                     Side::B => storage_b,
                 };
-                create_collection(storage, status, mapping, *side)
-                    .await
-                    .map(|r| r.map(|uid| (uid, None)))
+                match create_collection(storage, status, mapping, *side).await? {
+                    Ok(uid) => {
+                        if completion.complete(uid).is_err() {
+                            error!("Failed to signal completion; all waiters dropped!?");
+                        }
+                        Ok(())
+                    }
+                    Err(err) => {
+                        (self.on_error)(SyncError::new(Operation::Collection(op.clone()), err));
+                        Ok(())
+                    }
+                }
             }
-            CollectionAction::CreateInBoth => {
-                create_both_collections(storage_a, storage_b, mapping, status)
-                    .await
-                    .map(|r| r.map(|uid| (uid, None)))
+            CollectionOp::CreateInBoth {
+                mapping,
+                completion,
+            } => match create_both_collections(storage_a, storage_b, mapping, status).await? {
+                Ok(uid) => {
+                    if completion.complete(uid).is_err() {
+                        error!("Failed to signal completion; all waiters dropped!?");
+                    }
+                    Ok(())
+                }
+                Err(err) => {
+                    (self.on_error)(SyncError::new(Operation::Collection(op.clone()), err));
+                    Ok(())
+                }
+            },
+            CollectionOp::Delete {
+                mapping,
+                mapping_uid,
+                side,
+                wait_for_items,
+            } => {
+                wait_for_items.wait().await;
+
+                let (storage, href) = match side {
+                    Side::A => (storage_a, mapping.a().href()),
+                    Side::B => (storage_b, mapping.b().href()),
+                };
+                if let Err(err) = delete_collection(href, status, storage, *mapping_uid).await? {
+                    (self.on_error)(SyncError::new(Operation::Collection(op.clone()), err));
+                }
+                Ok(())
             }
-            CollectionAction::Delete(mapping, side) => Ok(Ok((*mapping, Some(*side)))),
         }
     }
 
-    /// Execute action for a single item.
+    /// Execute an item operation.
     ///
     /// # Errors
     ///
-    /// - Returns `Err(_)` if a fatal error occurred when interacting with the status database.
-    /// - Returns `Ok(Err(_))` in case of non-fatal error.
-    #[inline]
-    async fn item(
+    /// Returns `Err(_)` if a fatal error occurred when interacting with the status database.
+    #[allow(clippy::too_many_lines)]
+    async fn execute_item_op(
         &self,
-        item: ItemAction,
-        a: &dyn Storage,
-        b: &dyn Storage,
+        mut op: ItemOp,
+        storage_a: &dyn Storage,
+        storage_b: &dyn Storage,
         status: &StatusDatabase,
-        mapping_uid: MappingUid,
     ) -> Result<(), StatusError> {
-        debug!("Executing item action: {item}");
+        debug!("Executing item operation for UID: {:?}", op.uid());
 
-        let context = ExecutionContext {
-            storage_a: a,
-            storage_b: b,
-            status,
-            mapping_uid,
+        let _deletion_completion = match &mut op {
+            ItemOp::StatusOnly(data) => data.on_complete.take(),
+            ItemOp::CreateInA(data) => data.on_complete.take(),
+            ItemOp::CreateInB(data) => data.on_complete.take(),
+            ItemOp::UpdateA(data) => data.on_complete.take(),
+            ItemOp::UpdateB(data) => data.on_complete.take(),
+            ItemOp::DeleteA(data) => data.on_complete.take(),
+            ItemOp::DeleteB(data) => data.on_complete.take(),
+            ItemOp::Conflict {
+                deletion_completion,
+                ..
+            } => deletion_completion.take(),
         };
 
-        match &item {
-            ItemAction::StatusOnly(action) => Self::execute_status_action(action.clone(), &context),
-            ItemAction::Sync(action) => {
-                match self.execute_sync_action(action.clone(), &context).await {
-                    Ok(Ok(())) => Ok(()),
-                    Ok(Err(err)) => {
-                        (self.on_error)(SyncError::item(item, err));
-                        Ok(())
-                    }
-                    Err(err) => Err(err),
+        // Note: _deletion_completion will be automatically dropped at the end of this function,
+        // signaling completion even on error.
+        match op {
+            ItemOp::StatusOnly(data) => self.execute_status_action(data, status).await,
+            ItemOp::CreateInA(data) => self.execute_create_in_a(data, storage_a, status).await,
+            ItemOp::CreateInB(data) => self.execute_create_in_b(data, storage_b, status).await,
+            ItemOp::UpdateA(data) => self.execute_update_a(&data, storage_a, status).await,
+            ItemOp::UpdateB(data) => self.execute_update_b(&data, storage_b, status).await,
+            ItemOp::DeleteA(data) => self.execute_delete_a(&data, storage_a, status).await,
+            ItemOp::DeleteB(data) => self.execute_delete_b(&data, storage_b, status).await,
+            ItemOp::Conflict {
+                info,
+                mapping,
+                mapping_uid,
+                deletion_completion,
+            } => {
+                (self.on_error)(SyncError::new(
+                    Operation::Item(ItemOp::Conflict {
+                        info,
+                        mapping,
+                        mapping_uid,
+                        deletion_completion,
+                    }),
+                    ExecutionError::Conflict,
+                ));
+                Ok(())
+            }
+        }
+    }
+
+    /// Execute a property operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err(_)` if a fatal error occurred when interacting with the status database.
+    async fn execute_property_op(
+        &self,
+        mut op: PropertyOp,
+        storage_a: &dyn Storage,
+        storage_b: &dyn Storage,
+        status: &StatusDatabase,
+    ) -> Result<(), StatusError> {
+        // FIXME: clean up this clone.
+        let op_for_error = op.clone();
+
+        #[allow(clippy::match_same_arms)]
+        let _deletion_completion = match &mut op {
+            PropertyOp::Write {
+                deletion_completion,
+                ..
+            } => deletion_completion.take(),
+            PropertyOp::Delete {
+                deletion_completion,
+                ..
+            } => deletion_completion.take(),
+            PropertyOp::ClearStatus {
+                deletion_completion,
+                ..
+            } => deletion_completion.take(),
+            PropertyOp::UpdateStatus {
+                deletion_completion,
+                ..
+            } => deletion_completion.take(),
+            PropertyOp::PropertyConflict {
+                deletion_completion,
+                ..
+            } => deletion_completion.take(),
+        };
+
+        // Note: _deletion_completion will be automatically dropped at the end of this function,
+        // signaling completion even on error.
+        match op {
+            PropertyOp::Write {
+                property,
+                value,
+                side,
+                mapping,
+                mapping_uid,
+                ..
+            } => {
+                let href_a = mapping.a().href();
+                let href_b = mapping.b().href();
+                let (storage, href) = match side {
+                    Side::A => (storage_a, href_a),
+                    Side::B => (storage_b, href_b),
+                };
+                if let Err(err) = storage.set_property(href, property, &value).await {
+                    (self.on_error)(SyncError::new(
+                        Operation::Property(op_for_error),
+                        err.into(),
+                    ));
+                    Ok(())
+                } else {
+                    status.set_property(mapping_uid, href_a, href_b, property.name(), &value)
                 }
             }
-            ItemAction::Conflict(conflict) => {
+            PropertyOp::Delete {
+                property,
+                side,
+                mapping,
+                mapping_uid,
+                ..
+            } => {
+                let href_a = mapping.a().href();
+                let href_b = mapping.b().href();
+                let (storage, href) = match side {
+                    Side::A => (storage_a, href_a),
+                    Side::B => (storage_b, href_b),
+                };
+                if let Err(err) = storage.unset_property(href, property).await {
+                    (self.on_error)(SyncError::new(
+                        Operation::Property(op_for_error),
+                        err.into(),
+                    ));
+                    Ok(())
+                } else {
+                    status.delete_property(mapping_uid, href_a, href_b, property.name())
+                }
+            }
+            PropertyOp::ClearStatus {
+                property,
+                mapping,
+                mapping_uid,
+                ..
+            } => {
+                let href_a = mapping.a().href();
+                let href_b = mapping.b().href();
+                status.delete_property(mapping_uid, href_a, href_b, property.name())
+            }
+            PropertyOp::UpdateStatus {
+                property,
+                value,
+                mapping,
+                mapping_uid,
+                ..
+            } => {
+                let href_a = mapping.a().href();
+                let href_b = mapping.b().href();
+                status.set_property(mapping_uid, href_a, href_b, property.name(), &value)
+            }
+            PropertyOp::PropertyConflict { property, .. } => {
                 // TODO: should call on_error
-                error!("Conflict for items {}. Skipping.", conflict.a.uid);
+                error!("Conflict for property {}. Skipping.", property.name());
                 Ok(())
             }
         }
@@ -208,249 +385,257 @@ impl Executor {
     /// # Errors
     ///
     /// Returns `Err(_)` if a fatal error occurred when interacting with the status database.
-    fn execute_status_action(
-        action: StatusAction,
-        context: &ExecutionContext<'_>,
+    async fn execute_status_action(
+        &self,
+        data: StatusOnly,
+        status: &'_ StatusDatabase,
     ) -> Result<(), StatusError> {
-        match action {
+        let mapping_uid = match data.mapping_uid.clone().resolve().await {
+            Ok(uid) => uid,
+            Err(err) => {
+                (self.on_error)(SyncError::new(
+                    Operation::Item(ItemOp::StatusOnly(data)),
+                    err.into(),
+                ));
+                return Ok(());
+            }
+        };
+
+        match data.action {
             StatusAction::Insert {
                 uid,
                 hash,
                 versions,
-            } => context.status.insert_item(
-                context.mapping_uid,
-                &uid,
-                &hash,
-                &versions.a,
-                &versions.b,
-            ),
-            StatusAction::Update { hash, old, new } => context
-                .status
-                .update_item(&hash, &old.a, &old.b, &new.a, &new.b),
-            StatusAction::Clear { uid } => context.status.delete_item(context.mapping_uid, &uid),
+            } => status.insert_item(mapping_uid, &uid, &hash, &versions.a, &versions.b),
+            StatusAction::Update { hash, old, new } => {
+                status.update_item(&hash, &old.a, &old.b, &new.a, &new.b)
+            }
+            StatusAction::Clear { uid } => status.delete_item(mapping_uid, &uid),
         }
     }
 
-    /// Execute a sync action (modifies storage and updates status).
-    ///
-    /// # Errors
-    ///
-    /// - Returns `Err(_)` if a fatal error occurred when interacting with the status database.
-    /// - Returns `Ok(Err(_))` in case of non-fatal error.
-    #[allow(clippy::too_many_lines)]
-    async fn execute_sync_action(
+    /// Execute [`CreateInA`] operation.
+    async fn execute_create_in_a(
         &self,
-        action: SyncAction,
-        context: &ExecutionContext<'_>,
-    ) -> Result<Result<(), ExecutionError>, StatusError> {
-        match action {
-            SyncAction::CreateInA {
-                source_b,
-                collection_a,
-            } => {
-                debug!("Creating item in A from {}", source_b.href);
-
-                let opts = CreateItemOptions::default();
-                let new_a = match context
-                    .storage_a
-                    .create_item(&collection_a, &source_b.data, opts)
-                    .await
-                {
-                    Ok(item) => item,
-                    Err(err) => return Ok(Err(ExecutionError::Storage(err))),
-                };
-
-                context.status.insert_item(
-                    context.mapping_uid,
-                    &source_b.data.ident(),
-                    &source_b.data.hash(),
-                    &new_a,
-                    &source_b.to_item_ver(),
-                )?;
-                Ok(Ok(()))
-            }
-
-            SyncAction::CreateInB {
-                source_a,
-                collection_b,
-            } => {
-                debug!("Creating item in B from {}", source_a.href);
-
-                let opts = CreateItemOptions::default();
-                let new_b = match context
-                    .storage_b
-                    .create_item(&collection_b, &source_a.data, opts)
-                    .await
-                {
-                    Ok(item) => item,
-                    Err(err) => return Ok(Err(ExecutionError::Storage(err))),
-                };
-
-                context.status.insert_item(
-                    context.mapping_uid,
-                    &source_a.data.ident(),
-                    &source_a.data.hash(),
-                    &source_a.to_item_ver(),
-                    &new_b,
-                )?;
-                Ok(Ok(()))
-            }
-
-            SyncAction::UpdateA {
-                source_b,
-                target_a,
-                old,
-            } => {
-                debug!("Updating A from {}", source_b.href);
-
-                let new_etag_a = match context
-                    .storage_a
-                    .update_item(&target_a.href, &target_a.etag, &source_b.data)
-                    .await
-                {
-                    Ok(etag) => etag,
-                    Err(err) => return Ok(Err(ExecutionError::Storage(err))),
-                };
-
-                let new_a = ItemVersion::new(target_a.href, new_etag_a);
-                let new_b = source_b.to_item_ver();
-
-                context.status.update_item(
-                    &source_b.data.hash(),
-                    &old.a,
-                    &old.b,
-                    &new_a,
-                    &new_b,
-                )?;
-                Ok(Ok(()))
-            }
-
-            SyncAction::UpdateB {
-                source_a,
-                target_b,
-                old,
-            } => {
-                debug!("Updating B from {}", source_a.href);
-
-                let new_etag_b = match context
-                    .storage_b
-                    .update_item(&target_b.href, &target_b.etag, &source_a.data)
-                    .await
-                {
-                    Ok(etag) => etag,
-                    Err(err) => return Ok(Err(ExecutionError::Storage(err))),
-                };
-
-                let new_a = source_a.to_item_ver();
-                let new_b = ItemVersion::new(target_b.href, new_etag_b);
-
-                context.status.update_item(
-                    &source_a.data.hash(),
-                    &old.a,
-                    &old.b,
-                    &new_a,
-                    &new_b,
-                )?;
-                Ok(Ok(()))
-            }
-
-            SyncAction::DeleteA { target_a, uid } => {
-                debug!("Deleting from A: {}", target_a.href);
-
-                match context
-                    .storage_a
-                    .delete_item(&target_a.href, &target_a.etag)
-                    .await
-                {
-                    Ok(()) => {
-                        context.status.delete_item(context.mapping_uid, &uid)?;
-                        Ok(Ok(()))
-                    }
-                    Err(err) => Ok(Err(ExecutionError::Storage(err))),
-                }
-            }
-
-            SyncAction::DeleteB { target_b, uid } => {
-                debug!("Deleting from B: {}", target_b.href);
-
-                match context
-                    .storage_b
-                    .delete_item(&target_b.href, &target_b.etag)
-                    .await
-                {
-                    Ok(()) => {
-                        context.status.delete_item(context.mapping_uid, &uid)?;
-                        Ok(Ok(()))
-                    }
-                    Err(err) => Ok(Err(ExecutionError::Storage(err))),
-                }
-            }
-        }
-    }
-
-    /// Execute action for a single property
-    ///
-    /// # Errors
-    ///
-    /// Returns an error in case of a fatal error. See: [`Executor::plan`]
-    async fn property(
-        &self,
-        plan: PropertyPlan,
-        a: &dyn Storage,
-        b: &dyn Storage,
+        data: CreateInA,
+        storage_a: &dyn Storage,
         status: &StatusDatabase,
-        mapping_uid: MappingUid,
-        mapping: &ResolvedMapping,
     ) -> Result<(), StatusError> {
-        let href_a = mapping.a().href();
-        let href_b = mapping.b().href();
-        match &plan.action {
-            PropertyAction::Write { value, side } => {
-                let (storage, href) = match side {
-                    Side::A => (a, href_a),
-                    Side::B => (b, href_b),
-                };
-                if let Err(err) = storage.set_property(href, plan.property, value).await {
-                    (self.on_error)(SyncError::property(plan.action, err.into()));
-                    Ok(())
-                } else {
-                    status.set_property(mapping_uid, href_a, href_b, plan.property.name(), value)
-                }
+        debug!("Creating item in A from {}", data.source_b.state.href);
+
+        let mapping_uid = match data.mapping_uid.clone().resolve().await {
+            Ok(uid) => uid,
+            Err(err) => {
+                (self.on_error)(SyncError::new(
+                    Operation::Item(ItemOp::CreateInA(data)),
+                    err.into(),
+                ));
+                return Ok(());
             }
-            PropertyAction::Delete(side) => {
-                let (storage, href) = match side {
-                    Side::A => (a, href_a),
-                    Side::B => (b, href_b),
-                };
-                if let Err(err) = storage.unset_property(href, plan.property).await {
-                    (self.on_error)(SyncError::property(plan.action, err.into()));
-                    Ok(())
-                } else {
-                    status.delete_property(mapping_uid, href_a, href_b, plan.property.name())
-                }
+        };
+
+        let opts = CreateItemOptions::default();
+        match storage_a
+            .create_item(&data.collection_a, &data.source_b.data, opts)
+            .await
+        {
+            Ok(new_a) => status.insert_item(
+                mapping_uid,
+                &data.source_b.data.ident(),
+                &data.source_b.data.hash(),
+                &new_a,
+                &data.source_b.to_item_ver(),
+            ),
+            Err(err) => {
+                (self.on_error)(SyncError::new(
+                    Operation::Item(data.clone().into()),
+                    ExecutionError::Storage(err),
+                ));
+                Ok(())
             }
-            PropertyAction::ClearStatus => {
-                status.delete_property(mapping_uid, href_a, href_b, plan.property.name())
+        }
+    }
+
+    /// Execute [`CreateInB`] operation.
+    async fn execute_create_in_b(
+        &self,
+        data: CreateInB,
+        storage_b: &dyn Storage,
+        status: &StatusDatabase,
+    ) -> Result<(), StatusError> {
+        debug!("Creating item in B from {}", data.source_a.state.href);
+
+        let mapping_uid = match data.mapping_uid.clone().resolve().await {
+            Ok(uid) => uid,
+            Err(err) => {
+                (self.on_error)(SyncError::new(
+                    Operation::Item(ItemOp::CreateInB(data)),
+                    err.into(),
+                ));
+                return Ok(());
             }
-            PropertyAction::UpdateStatus { value } => {
-                status.set_property(mapping_uid, href_a, href_b, plan.property.name(), value)
+        };
+
+        let opts = CreateItemOptions::default();
+        match storage_b
+            .create_item(&data.collection_b, &data.source_a.data, opts)
+            .await
+        {
+            Ok(new_b) => status.insert_item(
+                mapping_uid,
+                &data.source_a.data.ident(),
+                &data.source_a.data.hash(),
+                &data.source_a.to_item_ver(),
+                &new_b,
+            ),
+            Err(err) => {
+                (self.on_error)(SyncError::new(
+                    Operation::Item(data.clone().into()),
+                    ExecutionError::Storage(err),
+                ));
+                Ok(())
             }
-            PropertyAction::Conflict => {
-                // TODO: call on_error instead.
-                error!("Conflict for property {}. Skipping.", plan.property.name());
+        }
+    }
+
+    /// Execute [`UpdateA`] operation.
+    async fn execute_update_a(
+        &self,
+        data: &super::operation::UpdateA,
+        storage_a: &dyn Storage,
+        status: &StatusDatabase,
+    ) -> Result<(), StatusError> {
+        debug!("Updating A from {}", data.source_b.state.href);
+
+        match storage_a
+            .update_item(
+                &data.target_a.href,
+                &data.target_a.etag,
+                &data.source_b.data,
+            )
+            .await
+        {
+            Ok(new_etag_a) => {
+                let new_a = ItemVersion::new(data.target_a.href.clone(), new_etag_a);
+                let new_b = data.source_b.to_item_ver();
+                status.update_item(
+                    &data.source_b.data.hash(),
+                    &data.old.a,
+                    &data.old.b,
+                    &new_a,
+                    &new_b,
+                )
+            }
+            Err(err) => {
+                (self.on_error)(SyncError::new(
+                    Operation::Item(data.clone().into()),
+                    ExecutionError::Storage(err),
+                ));
+                Ok(())
+            }
+        }
+    }
+
+    /// Execute [`UpdateB`] operation.
+    async fn execute_update_b(
+        &self,
+        data: &super::operation::UpdateB,
+        storage_b: &dyn Storage,
+        status: &StatusDatabase,
+    ) -> Result<(), StatusError> {
+        debug!("Updating B from {}", data.source_a.state.href);
+
+        match storage_b
+            .update_item(
+                &data.target_b.href,
+                &data.target_b.etag,
+                &data.source_a.data,
+            )
+            .await
+        {
+            Ok(new_etag_b) => {
+                let new_a = data.source_a.to_item_ver();
+                let new_b = ItemVersion::new(data.target_b.href.clone(), new_etag_b);
+                status.update_item(
+                    &data.source_a.data.hash(),
+                    &data.old.a,
+                    &data.old.b,
+                    &new_a,
+                    &new_b,
+                )
+            }
+            Err(err) => {
+                (self.on_error)(SyncError::new(
+                    Operation::Item(data.clone().into()),
+                    ExecutionError::Storage(err),
+                ));
+                Ok(())
+            }
+        }
+    }
+
+    /// Execute [`DeleteA`] operation.
+    async fn execute_delete_a(
+        &self,
+        data: &super::operation::DeleteA,
+        storage_a: &dyn Storage,
+        status: &StatusDatabase,
+    ) -> Result<(), StatusError> {
+        debug!("Deleting from A: {}", data.target_a.href);
+
+        match storage_a
+            .delete_item(&data.target_a.href, &data.target_a.etag)
+            .await
+        {
+            Ok(()) => status.delete_item(data.mapping_uid, &data.uid),
+            Err(err) => {
+                (self.on_error)(SyncError::new(
+                    Operation::Item(data.clone().into()),
+                    ExecutionError::Storage(err),
+                ));
+                Ok(())
+            }
+        }
+    }
+
+    /// Execute [`DeleteB`] operation.
+    async fn execute_delete_b(
+        &self,
+        data: &super::operation::DeleteB,
+        storage_b: &dyn Storage,
+        status: &StatusDatabase,
+    ) -> Result<(), StatusError> {
+        debug!("Deleting from B: {}", data.target_b.href);
+
+        match storage_b
+            .delete_item(&data.target_b.href, &data.target_b.etag)
+            .await
+        {
+            Ok(()) => status.delete_item(data.mapping_uid, &data.uid),
+            Err(err) => {
+                (self.on_error)(SyncError::new(
+                    Operation::Item(data.clone().into()),
+                    ExecutionError::Storage(err),
+                ));
                 Ok(())
             }
         }
     }
 }
 
-/// Error during execution of a synchronisation [`Plan`]. See [`SyncError`].
+/// Error during execution of a synchronisation plan. See [`SyncError`].
 #[derive(thiserror::Error, Debug)]
 pub enum ExecutionError {
     #[error(transparent)]
     Storage(#[from] crate::Error),
     #[error("created collection {1} on side {0} does not have the expected id, it has: {2:?}")]
     IdMismatch(Side, Href, Option<CollectionId>),
+    #[error("planning error: {0}")]
+    Planning(#[from] PlanError),
+    #[error("dependant collection task failed")]
+    DependantFailed(#[from] CompletionDroppedError),
+    #[error("resource is in conflict")]
+    Conflict,
 }
 
 async fn delete_collection(
@@ -541,7 +726,7 @@ async fn check_id_matches_expected(
         if created_id != Some(expected_id) {
             return Err(ExecutionError::IdMismatch(
                 side,
-                collection.to_string(),
+                collection.clone(),
                 created_id.cloned(),
             ));
         }

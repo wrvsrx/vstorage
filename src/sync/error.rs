@@ -6,10 +6,7 @@
 //!
 //! These types represent non-fatal errors which may occurs during synchronisation.
 
-use super::{
-    execute::ExecutionError,
-    plan::{CollectionAction, ItemAction, PropertyAction, ResolvedMapping},
-};
+use super::{execute::ExecutionError, operation::Operation};
 
 /// An error synchronising two items between storages.
 ///
@@ -19,153 +16,43 @@ use super::{
 /// Use the [`std::fmt::Display`] implementation for a quick description.
 #[derive(Debug)]
 pub struct SyncError {
-    action: SomeAction,
+    operation: Operation,
     error: ExecutionError,
 }
 
 impl SyncError {
     #[must_use]
-    pub(crate) fn item(action: ItemAction, error: ExecutionError) -> Self {
-        Self {
-            action: SomeAction::Item(Box::from(action)),
-            error,
-        }
-    }
-
-    #[must_use]
-    pub(crate) fn collection(
-        action: CollectionAction,
-        mapping: ResolvedMapping,
-        error: ExecutionError,
-    ) -> Self {
-        Self {
-            action: SomeAction::Collection { action, mapping },
-            error,
-        }
-    }
-
-    #[must_use]
-    pub(crate) fn property(action: PropertyAction, error: ExecutionError) -> Self {
-        Self {
-            action: SomeAction::Property(action),
-            error,
-        }
+    pub(crate) fn new(operation: Operation, error: ExecutionError) -> Self {
+        Self { operation, error }
     }
 }
 
 impl std::fmt::Display for SyncError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Error executing {}: {}", self.action, self.error)
+        match &self.operation {
+            Operation::FlushStaleMappings { stale_uids } => {
+                // Should never happen; failues for this Op is always fatal.
+                write!(
+                    f,
+                    "Error flushing stale mapping(s) for {stale_uids:?}: {}",
+                    self.error
+                )
+            }
+            Operation::Collection(op) => write!(
+                f,
+                "Error executing collection operation {op}: {}",
+                self.error
+            ),
+            Operation::Item(op) => write!(f, "Error executing item operation {op}: {}", self.error),
+            Operation::Property(op) => {
+                write!(f, "Error executing property operation {op}: {}", self.error)
+            }
+        }
     }
 }
 
 impl std::error::Error for SyncError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.error)
-    }
-}
-
-/// An action that has failed to execute. See [`SyncError`].
-#[derive(Debug)]
-pub enum SomeAction {
-    Item(Box<ItemAction>),
-    // TODO: this is missing the details of the collection itself (e.g.: alias?).
-    Collection {
-        action: CollectionAction,
-        mapping: ResolvedMapping,
-    },
-    // FIXME: missing details of property. Do I need Property::display ?
-    Property(PropertyAction),
-}
-
-impl std::fmt::Display for SomeAction {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            SomeAction::Item(action) => {
-                write!(f, "item action '{action}'")
-            }
-            SomeAction::Collection { action, mapping } => {
-                write!(f, "collection action '{action}' for '{mapping}'")
-            }
-            SomeAction::Property(action) => {
-                write!(f, "property action '{action}'")
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use std::backtrace::Backtrace;
-
-    use crate::{
-        Etag,
-        base::Item,
-        sync::{
-            error::SomeAction,
-            execute::ExecutionError,
-            plan::{CollectionAction, ItemAction, ItemWithData, ResolvedMapping, SyncAction},
-            status::Side,
-        },
-    };
-
-    use super::SyncError;
-
-    #[test]
-    fn test_syncerror_item_display() {
-        let err = SyncError {
-            action: SomeAction::Item(Box::from(ItemAction::Sync(SyncAction::CreateInA {
-                source_b: ItemWithData {
-                    href: "/path/to/some/file.vcf".into(),
-                    uid: "d99ed506-dceb-49f2-a1c9-efa63c68acd0".into(),
-                    etag: Etag::from("123890"),
-                    hash: "0000000000000000000000000000000000000000000000000000000000000000"
-                        .parse()
-                        .unwrap(),
-                    data: Item::from("BEGIN:VCARD\r\nEND:VCARD\r\n".to_string()),
-                },
-                collection_a: "/collection/".into(),
-            }))),
-            error: ExecutionError::Storage(crate::Error {
-                kind: crate::ErrorKind::AccessDenied,
-                source: Some(Box::from(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "Not enough mana",
-                ))),
-                backtrace: Backtrace::capture(),
-            }),
-        };
-        let msg = err.to_string();
-        let expected = concat!(
-            "Error executing item action 'create in storage a (uid: d99ed506-dceb-49f2-a1c9-efa63c68acd0)': ",
-            "access to the resource was denied: ",
-            "Not enough mana"
-        );
-        assert_eq!(msg, expected);
-    }
-
-    #[test]
-    fn test_syncerror_collection_display() {
-        let err = SyncError {
-            action: SomeAction::Collection {
-                action: CollectionAction::CreateInOne(Side::B),
-                mapping: ResolvedMapping::new_with_alias("guests"),
-            },
-            error: ExecutionError::Storage(crate::Error {
-                kind: crate::ErrorKind::AccessDenied,
-                source: Some(Box::from(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "Creating new collections is forbidden",
-                ))),
-                backtrace: Backtrace::capture(),
-            }),
-        };
-        let msg = err.to_string();
-        let expected = concat!(
-            "Error executing collection action 'create in storage b' for 'guests': ",
-            "access to the resource was denied: ",
-            "Creating new collections is forbidden"
-        );
-        assert_eq!(msg, expected);
     }
 }

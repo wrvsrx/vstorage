@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: EUPL-1.2
 
+use futures_util::stream::TryStreamExt;
 use rand::{Rng, distr::Alphanumeric, rng};
 use std::fmt::Write;
 use std::path::Path;
@@ -9,10 +10,13 @@ use std::sync::Arc;
 use tempfile::tempdir;
 use vstorage::ItemKind;
 use vstorage::base::{CreateItemOptions, Storage};
-use vstorage::sync::declare::{OnDelete, OnEmpty, StoragePair, SyncedCollection};
-use vstorage::sync::execute::Executor;
-use vstorage::sync::plan::{CollectionAction, ItemAction, Plan, SyncAction};
-use vstorage::sync::status::{Side, StatusDatabase};
+use vstorage::sync::plan::Plan;
+use vstorage::sync::{
+    declare::{OnDelete, OnEmpty, StoragePair, SyncedCollection},
+    execute::Executor,
+    operation::{ItemOp, Operation},
+    status::{Side, StatusDatabase},
+};
 use vstorage::vdir::VdirStorage;
 
 fn random_string(len: usize) -> String {
@@ -114,13 +118,18 @@ async fn sync_only_declared_mappings() {
     let second_mapping = SyncedCollection::direct("second-calendar".parse().unwrap());
     // third-calendar is not synced.
 
-    let pair = StoragePair::new(populated, empty)
+    let pair = StoragePair::new(populated.clone(), empty.clone())
         .with_mapping(first_mapping)
         .with_mapping(second_mapping);
-    let plan = Plan::new(&pair, None).await.unwrap();
-    // TODO: inspect plan
-    let status = StatusDatabase::open_or_create(":memory:").unwrap();
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+
+    Executor::new(drop)
+        .execute_stream(populated, empty, operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     let first = std::fs::read_dir(empty_path.path().join("first-calendar"))
         .unwrap()
@@ -157,11 +166,15 @@ async fn sync_from_a() {
     let populated = create_populated_storage(populated_path.path()).await;
     let empty = create_empty_storage(empty_path.path());
 
-    let pair = StoragePair::new(populated, empty).with_all_from_a();
-    let plan = Plan::new(&pair, None).await.unwrap();
-    // TODO: inspect plan
-    let status = StatusDatabase::open_or_create(":memory:").unwrap();
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+    let pair = StoragePair::new(populated.clone(), empty.clone()).with_all_from_a();
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+
+    Executor::new(drop)
+        .execute_stream(populated, empty, operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     let first = std::fs::read_dir(empty_path.path().join("first-calendar"))
         .unwrap()
@@ -210,11 +223,15 @@ async fn sync_from_b() {
     let populated = create_populated_storage(populated_path.path()).await;
     let empty = create_empty_storage(empty_path.path());
 
-    let pair = StoragePair::new(populated, empty).with_all_from_b();
-    let plan = Plan::new(&pair, None).await.unwrap();
-    // TODO: inspect plan
-    let status = StatusDatabase::open_or_create(":memory:").unwrap();
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+    let pair = StoragePair::new(populated.clone(), empty.clone()).with_all_from_b();
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+
+    Executor::new(drop)
+        .execute_stream(populated, empty, operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     let _first = std::fs::read_dir(empty_path.path().join("first-calendar")).unwrap_err();
     let _second = std::fs::read_dir(empty_path.path().join("second-calendar")).unwrap_err();
@@ -231,11 +248,15 @@ async fn sync_none() {
     let populated = create_populated_storage(populated_path.path()).await;
     let empty = create_empty_storage(empty_path.path());
 
-    let pair = StoragePair::new(populated, empty);
-    let plan = Plan::new(&pair, None).await.unwrap();
-    // TODO: inspect plan
-    let status = StatusDatabase::open_or_create(":memory:").unwrap();
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+    let pair = StoragePair::new(populated.clone(), empty.clone());
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+
+    Executor::new(drop)
+        .execute_stream(populated, empty, operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     let _first = std::fs::read_dir(empty_path.path().join("first-calendar")).unwrap_err();
     let _second = std::fs::read_dir(empty_path.path().join("second-calendar")).unwrap_err();
@@ -280,9 +301,14 @@ async fn sync_deletion_from_a() {
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
         .with_all_from_b()
         .on_empty(OnEmpty::Sync);
-    let status = StatusDatabase::open_or_create(":memory:").unwrap();
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+
+    Executor::new(drop)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     // Both storages in sync with an updated status database.
 
@@ -290,13 +316,21 @@ async fn sync_deletion_from_a() {
         .delete_item(&item_a.href, &item_a.etag)
         .await
         .unwrap();
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
 
-    assert!(matches!(
-        plan.collection_plans[0].items[0],
-        ItemAction::Sync(SyncAction::DeleteB { .. })
-    ));
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+
+    let ops: Vec<Operation> = operations.try_collect().await.unwrap();
+    let has_delete_b = ops
+        .iter()
+        .any(|op| matches!(op, Operation::Item(ItemOp::DeleteB { .. })));
+    assert!(has_delete_b, "Should generate DeleteB operation");
+
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    Executor::new(drop)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     let count = storage_b.get_all_items("my-calendar").await.unwrap().len();
     assert_eq!(count, 0);
@@ -337,9 +371,14 @@ async fn sync_deletion_from_b() {
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
         .with_all_from_b()
         .on_empty(OnEmpty::Sync);
-    let status = StatusDatabase::open_or_create(":memory:").unwrap();
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+
+    Executor::new(drop)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     // Both storages in sync with an updated status database.
 
@@ -347,13 +386,21 @@ async fn sync_deletion_from_b() {
         .delete_item(&item_b.href, &item_b.etag)
         .await
         .unwrap();
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
 
-    assert!(matches!(
-        plan.collection_plans[0].items[0],
-        ItemAction::Sync(SyncAction::DeleteA { .. })
-    ));
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+
+    let ops: Vec<Operation> = operations.try_collect().await.unwrap();
+    let has_delete_a = ops
+        .iter()
+        .any(|op| matches!(op, Operation::Item(ItemOp::DeleteA { .. })));
+    assert!(has_delete_a, "Should generate DeleteA operation");
+
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    Executor::new(drop)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     let count = storage_a.get_all_items("my-calendar").await.unwrap().len();
     assert_eq!(count, 0);
@@ -384,15 +431,22 @@ async fn sync_creation_from_a() {
         .unwrap();
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_a();
-    let status = StatusDatabase::open_or_create(":memory:").unwrap();
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
-    assert!(matches!(
-        plan.collection_plans[0].items[0],
-        ItemAction::Sync(SyncAction::CreateInB { .. })
-    ));
+    let ops: Vec<Operation> = operations.try_collect().await.unwrap();
+    let has_create_in_b = ops
+        .iter()
+        .any(|op| matches!(op, Operation::Item(ItemOp::CreateInB { .. })));
+    assert!(has_create_in_b, "Should generate CreateInB operation");
 
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+    let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_a();
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    Executor::new(drop)
+        .execute_stream(storage_a, storage_b.clone(), operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     let fetched = &storage_b.get_all_items("my-calendar").await.unwrap()[0];
     assert_eq!(fetched.item.as_str(), item.as_str());
@@ -423,15 +477,22 @@ async fn sync_creation_from_b() {
         .unwrap();
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_b();
-    let status = StatusDatabase::open_or_create(":memory:").unwrap();
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
-    assert!(matches!(
-        plan.collection_plans[0].items[0],
-        ItemAction::Sync(SyncAction::CreateInA { .. })
-    ));
+    let ops: Vec<Operation> = operations.try_collect().await.unwrap();
+    let has_create_in_a = ops
+        .iter()
+        .any(|op| matches!(op, Operation::Item(ItemOp::CreateInA { .. })));
+    assert!(has_create_in_a, "Should generate CreateInA operation");
 
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+    let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_b();
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    Executor::new(drop)
+        .execute_stream(storage_a.clone(), storage_b, operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     let fetched = &storage_a.get_all_items("my-calendar").await.unwrap()[0];
     assert_eq!(fetched.item.as_str(), item.as_str());
@@ -465,9 +526,14 @@ async fn empty_on_empty_skip() {
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
         .with_all_from_a()
         .on_empty(OnEmpty::Skip);
-    let status = StatusDatabase::open_or_create(":memory:").unwrap();
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+
+    Executor::new(drop)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     // At this point both storages and the status DB are all in sync.
 
@@ -476,8 +542,13 @@ async fn empty_on_empty_skip() {
         .await
         .unwrap();
 
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
-    assert!(plan.collection_plans.is_empty());
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+
+    let ops: Vec<Operation> = operations.try_collect().await.unwrap();
+    assert!(
+        ops.is_empty(),
+        "Should generate no operations due to OnEmpty::Skip"
+    );
 }
 
 #[tokio::test]
@@ -508,9 +579,14 @@ async fn empty_on_empty_sync() {
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
         .with_all_from_a()
         .on_empty(OnEmpty::Sync);
-    let status = StatusDatabase::open_or_create(":memory:").unwrap();
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+
+    Executor::new(drop)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     // At this point both storages and the status DB are all in sync.
 
@@ -519,20 +595,13 @@ async fn empty_on_empty_sync() {
         .await
         .unwrap();
 
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
-    assert_eq!(plan.collection_plans.len(), 1);
-    // Plan should be empty due to protection:
-    let action = plan
-        .collection_plans
-        .first()
-        .unwrap()
-        .items
-        .first()
-        .unwrap();
-    assert!(matches!(
-        action,
-        ItemAction::Sync(SyncAction::DeleteB { .. })
-    ));
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+
+    let ops: Vec<Operation> = operations.try_collect().await.unwrap();
+    let has_delete_b = ops
+        .iter()
+        .any(|op| matches!(op, Operation::Item(ItemOp::DeleteB { .. })));
+    assert!(has_delete_b, "Should generate DeleteB operation");
 }
 
 #[tokio::test]
@@ -556,16 +625,26 @@ async fn empty_on_delete_skip() {
         .with_all_from_a()
         .with_all_from_b()
         .on_delete(OnDelete::Skip);
-    let status = StatusDatabase::open_or_create(":memory:").unwrap();
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+
+    Executor::new(drop)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     // At this point both storages and the status DB are all in sync.
 
     storage_a.delete_collection(first.href()).await.unwrap();
 
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
-    assert!(plan.collection_plans.is_empty());
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+
+    let ops: Vec<Operation> = operations.try_collect().await.unwrap();
+    assert!(
+        ops.is_empty(),
+        "Should generate no operations due to OnDelete::Skip"
+    );
 }
 
 #[tokio::test]
@@ -589,17 +668,27 @@ async fn empty_on_delete_sync() {
         .with_all_from_a()
         .with_all_from_b()
         .on_delete(OnDelete::Sync);
-    let status = StatusDatabase::open_or_create(":memory:").unwrap();
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
-    Executor::new(drop).plan(plan, &status).await.unwrap();
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+
+    Executor::new(drop)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
 
     // At this point both storages and the status DB are all in sync.
 
     storage_a.delete_collection(first.href()).await.unwrap();
 
-    let plan = Plan::new(&pair, Some(&status)).await.unwrap();
-    assert_eq!(plan.collection_plans.len(), 1);
-    // Plan should be empty due to protection:
-    let action = &plan.collection_plans.first().unwrap().action;
-    assert!(matches!(action, CollectionAction::Delete(_, Side::B)));
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+
+    let ops: Vec<Operation> = operations.try_collect().await.unwrap();
+    let has_collection_delete = ops.iter().any(|op| {
+        matches!(op, Operation::Collection(vstorage::sync::operation::CollectionOp::Delete { side, .. }) if *side == Side::B)
+    });
+    assert!(
+        has_collection_delete,
+        "Should generate collection Delete operation for side B"
+    );
 }

@@ -6,7 +6,7 @@ use sqlite::{Connection, ConnectionThreadSafe, OpenFlags, State};
 
 use crate::{
     Etag, Href,
-    base::{Item, ItemHash, ItemHashError, ItemVersion},
+    base::{ItemHash, ItemHashError, ItemVersion},
 };
 
 // const SCHEMA_VERSION: i64 = 3;
@@ -75,7 +75,7 @@ impl std::fmt::Display for Side {
 }
 
 /// State for an item at some point in time.
-#[derive(PartialEq, Clone)]
+#[derive(PartialEq, Clone, Debug)]
 pub struct ItemState {
     /// Path to the item.
     pub href: Href,
@@ -83,25 +83,8 @@ pub struct ItemState {
     pub uid: String,
     /// Etag of the item. See [`Etag`].
     pub etag: Etag,
-    /// Normalised hash of the item. See: [`Item::hash`].
+    /// Normalised hash of the item. See: [`Item::hash`](crate::base::Item::hash).
     pub hash: ItemHash,
-    /// Data for this version of the item.
-    ///
-    /// If this is `None`, it indicates that the data was no available; items always contain data.
-    pub data: Option<Item>,
-}
-
-impl std::fmt::Debug for ItemState {
-    #[inline]
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        let mut builder = f.debug_struct("ItemState");
-        builder.field("href", &self.href);
-        builder.field("uid", &self.uid);
-        builder.field("etag", &self.etag);
-        builder.field("hash", &self.hash);
-        builder.field("data_present", &self.data.is_some());
-        builder.finish()
-    }
 }
 
 impl PartialEq<ItemVersion> for ItemState {
@@ -132,9 +115,31 @@ impl From<ItemState> for ItemVersion {
 
 /// The status for an item as retrieved from a [`StatusDatabase`].
 pub(super) struct StatusForItem {
+    pub(super) uid: String,
     pub(super) hash: ItemHash,
     pub(super) a: ItemVersion,
     pub(super) b: ItemVersion,
+}
+
+/// Status for an item on both sides.
+///
+/// See: [`StatusDatabase::get_item_by_href`].
+pub(super) struct ItemPairStatus {
+    /// Mapping UID for this collection.
+    pub(super) mapping_uid: MappingUid,
+    /// Status for both sides.
+    pub(super) status: StatusForItem,
+}
+
+impl ItemPairStatus {
+    /// Get the etag for the specified side.
+    #[must_use]
+    pub(super) fn etag(&self, side: Side) -> &Etag {
+        match side {
+            Side::A => &self.status.a.etag,
+            Side::B => &self.status.b.etag,
+        }
+    }
 }
 
 pub(super) struct PropertyStatus {
@@ -148,6 +153,15 @@ pub(super) struct PropertyStatus {
 /// This is an opaque identifier, and can only be obtained from a status database.
 #[derive(Clone, Debug, PartialEq, Copy)]
 pub struct MappingUid(i64);
+
+#[cfg(test)]
+impl MappingUid {
+    /// Create a `MappingUid` for testing purposes.
+    #[must_use]
+    pub fn new_for_test(id: i64) -> Self {
+        MappingUid(id)
+    }
+}
 
 /// Connection to an on-disk status database.
 pub struct StatusDatabase {
@@ -273,17 +287,17 @@ impl StatusDatabase {
         Ok(())
     }
 
-    /// Returns an `ItemState`, if it exists AND has an Etag.
+    /// Returns item from status database by href, if it exists AND has an Etag.
     pub(super) fn get_item_by_href(
         &self,
         side: Side,
         href: &str,
         mapping_uid: MappingUid,
-    ) -> Result<Option<ItemState>, StatusError> {
+    ) -> Result<Option<ItemPairStatus>, StatusError> {
         let query = vec![
-            &format!("SELECT ident, href_{side} AS href, hash, etag_{side} AS etag"),
+            "SELECT ident, href_a, href_b, hash, etag_a, etag_b",
             " FROM items",
-            &format!(" WHERE href = ? AND etag_{side} IS NOT NULL AND mapping_uid = ?"),
+            &format!(" WHERE href_{side} = ? AND etag_{side} IS NOT NULL AND mapping_uid = ?"),
         ]
         .into_iter()
         .collect::<String>();
@@ -292,15 +306,32 @@ impl StatusDatabase {
         statement.bind((2, mapping_uid.0))?;
 
         if let Ok(State::Row) = statement.next() {
-            let Some(etag) = statement.read::<Option<String>, _>("etag")? else {
+            let etag_a = statement.read::<Option<String>, _>("etag_a")?;
+            let etag_b = statement.read::<Option<String>, _>("etag_b")?;
+
+            // FIXME: etag column should be NOT NULL.
+            let Some(etag_a) = etag_a else {
                 return Ok(None);
             };
-            Ok(Some(ItemState {
-                href: statement.read::<String, _>("href")?,
-                uid: statement.read::<String, _>("ident")?,
-                etag: Etag::from(etag),
-                hash: statement.read::<String, _>("hash")?.parse()?,
-                data: None,
+            let Some(etag_b) = etag_b else {
+                return Ok(None);
+            };
+
+            let hash: ItemHash = statement.read::<String, _>("hash")?.parse()?;
+            Ok(Some(ItemPairStatus {
+                mapping_uid,
+                status: StatusForItem {
+                    uid: statement.read::<String, _>("ident")?,
+                    hash,
+                    a: ItemVersion {
+                        href: statement.read::<String, _>("href_a")?,
+                        etag: Etag::from(etag_a),
+                    },
+                    b: ItemVersion {
+                        href: statement.read::<String, _>("href_b")?,
+                        etag: Etag::from(etag_b),
+                    },
+                },
             }))
         } else {
             Ok(None)
@@ -322,6 +353,7 @@ impl StatusDatabase {
 
         if let Ok(State::Row) = statement.next() {
             Ok(Some(StatusForItem {
+                uid: uid.to_string(),
                 hash: statement.read::<String, _>("hash")?.parse()?,
                 a: ItemVersion {
                     href: statement.read::<String, _>("href_a")?,
@@ -659,19 +691,19 @@ mod test {
             .get_item_by_href(Side::A, &item_a.href, mapping_uid)
             .unwrap()
             .unwrap();
-        assert_eq!(item_a_fetched.uid, uid);
-        assert_eq!(item_a_fetched.hash, hash);
-        assert_eq!(item_a_fetched.href, item_a.href);
-        assert_eq!(item_a_fetched.etag, item_a.etag);
+        assert_eq!(item_a_fetched.status.uid, uid);
+        assert_eq!(item_a_fetched.status.hash, hash);
+        assert_eq!(item_a_fetched.status.a.href, item_a.href);
+        assert_eq!(item_a_fetched.etag(Side::A), &item_a.etag);
 
         let item_b_fetched = db
             .get_item_by_href(Side::B, &item_b.href, mapping_uid)
             .unwrap()
             .unwrap();
-        assert_eq!(item_b_fetched.uid, uid);
-        assert_eq!(item_b_fetched.hash, hash);
-        assert_eq!(item_b_fetched.href, item_b.href);
-        assert_eq!(item_b_fetched.etag, item_b.etag);
+        assert_eq!(item_b_fetched.status.uid, uid);
+        assert_eq!(item_b_fetched.status.hash, hash);
+        assert_eq!(item_b_fetched.status.b.href, item_b.href);
+        assert_eq!(item_b_fetched.etag(Side::B), &item_b.etag);
 
         let item_status = db
             .get_item_hash_by_uid(mapping_uid, uid)
@@ -742,19 +774,19 @@ mod test {
             .get_item_by_href(Side::A, &item_a.href, mapping_uid)
             .unwrap()
             .unwrap();
-        assert_eq!(item_a_fetched.uid, uid);
-        assert_eq!(item_a_fetched.hash, updated_hash);
-        assert_eq!(item_a_fetched.href, item_a.href);
-        assert_eq!(item_a_fetched.etag, updated_etag_a);
+        assert_eq!(item_a_fetched.status.uid, uid);
+        assert_eq!(item_a_fetched.status.hash, updated_hash);
+        assert_eq!(item_a_fetched.status.a.href, item_a.href);
+        assert_eq!(item_a_fetched.etag(Side::A), &updated_etag_a);
 
         let item_b_fetched = db
             .get_item_by_href(Side::B, &item_b.href, mapping_uid)
             .unwrap()
             .unwrap();
-        assert_eq!(item_b_fetched.uid, uid);
-        assert_eq!(item_b_fetched.hash, updated_hash);
-        assert_eq!(item_b_fetched.href, item_b.href);
-        assert_eq!(item_b_fetched.etag, updated_etag_b);
+        assert_eq!(item_b_fetched.status.uid, uid);
+        assert_eq!(item_b_fetched.status.hash, updated_hash);
+        assert_eq!(item_b_fetched.status.b.href, item_b.href);
+        assert_eq!(item_b_fetched.etag(Side::B), &updated_etag_b);
 
         let item_status = db
             .get_item_hash_by_uid(mapping_uid, uid)

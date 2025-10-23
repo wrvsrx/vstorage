@@ -4,24 +4,44 @@
 
 //! Plan for a synchronisation.
 //!
-//! The main entry point of this module is [`Plan`]
+//! This module handles collection mapping resolution and provides types for sync operations.
 
+use futures_util::Stream;
+use futures_util::stream;
+use log::debug;
+use log::warn;
 use std::collections::HashSet;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::Context;
+use std::task::Poll;
 
-use log::{debug, warn};
-
-use crate::base::{FetchedItem, Item, ItemHash, ItemVersion, Property, Storage};
-use crate::disco::{DiscoveredCollection, Discovery};
-use crate::sync::declare::StoragePair;
-use crate::{CollectionId, ErrorKind, Href};
-
-use super::declare::{CollectionDescription, OnDelete, OnEmpty, SyncedCollection};
-use super::status::{
-    FindStaleMappingsError, ItemState, MappingUid, Side, StatusDatabase, StatusError, StatusForItem,
+use crate::sync::operation::Operation;
+use crate::sync::status::ItemPairStatus;
+use crate::sync::status::ItemState;
+use crate::sync::stream::PlanStreamState;
+use crate::{
+    CollectionId, ErrorKind, Href,
+    base::{Item, ItemHash, ItemVersion, Property, Storage},
+    disco::{DiscoveredCollection, Discovery},
+    sync::{
+        conflict::ConflictInfo,
+        declare::StoragePair,
+        ordering::{CompletionDroppedError, DeletionBarrier, DeletionCompletionHandle},
+        status::{MappingUid, StatusDatabase, StatusForItem},
+    },
 };
 
-/// Error that occurs when creating a [`Plan`].
+use super::{
+    declare::{CollectionDescription, SyncedCollection},
+    operation::{
+        CreateInA, CreateInB, DeleteA, DeleteB, ItemOp, MappingUidSource, PropertyOp, StatusOnly,
+        UpdateA, UpdateB,
+    },
+    status::{FindStaleMappingsError, Side, StatusError},
+};
+
+/// Error that occurs when planning synchronisation operations.
 #[derive(thiserror::Error, Debug)]
 pub enum PlanError {
     /// Conflicting mapping haves been defined.
@@ -51,92 +71,88 @@ pub enum PlanError {
     /// Error querying status database for stale mappings.
     #[error("Finding stale mappings: {0}")]
     FindStaleMappings(#[from] FindStaleMappingsError),
+
+    /// Completion handle dropped before signaling.
+    #[error("Completion handle dropped before signaling: {0}")]
+    CompletionDropped(#[from] CompletionDroppedError),
 }
 
-/// Actions that would synchronise a pair of storages.
+/// Stream generating actions that would synchronise a pair of storages.
 ///
-/// Use [`Plan::new`] to create new instances.
+/// In order to inspect the stream or export it into a human-readable format, collect it into
+/// memory first.
 ///
-/// Use [`Plan::collection_plans`]) to inspect the plan and render it into a human-friendly
-/// representation, into a CSV, or into any other format that is necessary.
+/// Operations are streamed in order:
+///
+/// 1. Collection operations (create/update).
+/// 2. Item operation.
+/// 3. Property operations.
+/// 4. Collection deletions (after items cleared).
+///
+/// It is safe to run operations concurrently, since operations contain handles to ensure dependant
+/// operations wait for others before running.
 pub struct Plan {
-    pub(super) storage_a: Arc<dyn Storage>,
-    pub(super) storage_b: Arc<dyn Storage>,
-    /// Plans for individual collections and their respective items.
-    pub collection_plans: Vec<CollectionPlan>,
-    /// Collections found in the status database which no longer exist.
-    pub stale_collections: Vec<MappingUid>,
-}
-
-/// Show details of the plan itself.
-///
-/// This is partially necessary because storages don't yet implement `Debug` .
-// TODO: they should
-impl std::fmt::Debug for Plan {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&self.collection_plans, f)
-    }
+    pub(super) inner: Pin<Box<dyn Stream<Item = Result<Operation, PlanError>> + Send>>,
 }
 
 impl Plan {
     /// Create a new plan for a given storage pair.
     ///
-    /// Analyses the provided [`StoragePair`], fetches necessary metadata, and prepares a plan of
-    /// actions required to synchronise both storages.
-    ///
-    /// This function only performs read operations. The status database should be opened in
-    /// read-only mode.
-    ///
     /// # Errors
     ///
-    /// See: [`PlanError`].
+    /// Returns an error if collection discovery or mapping resolution fails.
     pub async fn new(
-        pair: &StoragePair,
-        status: Option<&StatusDatabase>,
+        pair: StoragePair,
+        status: Option<Arc<StatusDatabase>>,
     ) -> Result<Plan, PlanError> {
-        let mappings = create_mappings_for_pair(pair).await?;
+        let mappings = create_mappings_for_pair(&pair).await?;
 
-        let mut collection_plans = Vec::with_capacity(mappings.len());
-        for m in mappings {
-            collection_plans.push(CollectionPlan::new(pair, m, status).await?);
+        let mut stale_mappings = None;
+        if let Some(ref status) = status {
+            let mut active_uids = Vec::new();
+            for mapping in &mappings {
+                if let Ok(Some(uid)) =
+                    status.get_mapping_uid(mapping.a().href(), mapping.b().href())
+                {
+                    active_uids.push(uid);
+                }
+            }
+
+            let stale = status.find_stale_mappings(active_uids.into_iter())?;
+            if !stale.is_empty() {
+                stale_mappings = Some(stale);
+            }
         }
 
-        // Remove UIDs not present above from the status db.
-        let stale_collections = if let Some(status) = status {
-            let active_uids = collection_plans
-                .iter()
-                .filter_map(|c| c.action.mapping_uid());
-            status.find_stale_mappings(active_uids)?
-        } else {
-            Vec::new()
+        let state = PlanStreamState {
+            pair,
+            status,
+            mappings: mappings.into_iter(),
+            current_collection: None,
+            stale_mappings,
         };
 
-        collection_plans.retain(|c| !c.is_noop());
+        let inner = Box::pin(stream::unfold(state, |state| async move {
+            state.next_operation().await
+        }));
 
-        Ok(Plan {
-            storage_a: pair.storage_a.clone(),
-            storage_b: pair.storage_b.clone(),
-            collection_plans,
-            stale_collections,
-        })
+        Ok(Plan { inner })
     }
+}
 
-    /// Returns the storage for side `a`.
-    #[must_use]
-    pub fn storage_a(&self) -> &dyn Storage {
-        self.storage_a.as_ref()
-    }
+impl Stream for Plan {
+    type Item = Result<Operation, PlanError>;
 
-    /// Returns the storage for side `b`.
-    #[must_use]
-    pub fn storage_b(&self) -> &dyn Storage {
-        self.storage_b.as_ref()
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.inner.as_mut().poll_next(cx)
     }
 }
 
 /// Resolve all collection mappings for a given pair.
-async fn create_mappings_for_pair(pair: &StoragePair) -> Result<Vec<ResolvedMapping>, PlanError> {
-    let mut mappings = Vec::<ResolvedMapping>::with_capacity(pair.mappings.len());
+pub(super) async fn create_mappings_for_pair(
+    pair: &StoragePair,
+) -> Result<Vec<Arc<ResolvedMapping>>, PlanError> {
+    let mut mappings = Vec::<Arc<ResolvedMapping>>::with_capacity(pair.mappings.len());
 
     let (disco_a, disco_b) = tokio::join!(
         pair.storage_a.discover_collections(),
@@ -145,8 +161,8 @@ async fn create_mappings_for_pair(pair: &StoragePair) -> Result<Vec<ResolvedMapp
     let disco_a = disco_a.map_err(PlanError::DiscoveryFailedA)?;
     let disco_b = disco_b.map_err(PlanError::DiscoveryFailedA)?;
 
-    for mapping in &pair.mappings {
-        mappings.push(
+    for mapping in pair.mappings.iter() {
+        mappings.push(Arc::new(
             ResolvedMapping::from_declared_mapping(
                 mapping,
                 pair.storage_a.as_ref(),
@@ -155,14 +171,14 @@ async fn create_mappings_for_pair(pair: &StoragePair) -> Result<Vec<ResolvedMapp
                 &disco_b,
             )
             .await?,
-        );
+        ));
     }
 
     if pair.all_from_a {
         debug!("Adding collections from a");
         mappings.reserve(disco_a.collection_count());
         for collection in disco_a.collections() {
-            mappings.push(ResolvedMapping {
+            mappings.push(Arc::new(ResolvedMapping {
                 alias: format!("id:{}", collection.id()),
                 a: ResolvedCollection {
                     href: collection.href().to_string(),
@@ -170,14 +186,14 @@ async fn create_mappings_for_pair(pair: &StoragePair) -> Result<Vec<ResolvedMapp
                     exists: true,
                 },
                 b: resolve_mapping_counterpart(collection, &disco_b, pair.storage_b())?,
-            });
+            }));
         }
     }
     if pair.all_from_b {
         debug!("Adding collections from b");
         mappings.reserve(disco_b.collection_count());
         for collection in disco_b.collections() {
-            let mapping = ResolvedMapping {
+            let mapping = Arc::new(ResolvedMapping {
                 alias: format!("id:{}", collection.id()),
                 a: resolve_mapping_counterpart(collection, &disco_a, pair.storage_a())?,
                 b: ResolvedCollection {
@@ -185,9 +201,9 @@ async fn create_mappings_for_pair(pair: &StoragePair) -> Result<Vec<ResolvedMapp
                     id: Some(collection.id().clone()),
                     exists: true,
                 },
-            };
+            });
             // A mapping might already be present if we used `from_a`.
-            if mappings.contains(&mapping) {
+            if mappings.iter().any(|m| m.as_ref() == mapping.as_ref()) {
                 debug!("Skipping mapping; already present.");
             } else {
                 mappings.push(mapping);
@@ -198,15 +214,15 @@ async fn create_mappings_for_pair(pair: &StoragePair) -> Result<Vec<ResolvedMapp
     Ok(mappings)
 }
 
-fn check_for_duplicate_mappings(mappings: &[ResolvedMapping]) -> Result<(), PlanError> {
+fn check_for_duplicate_mappings(mappings: &[Arc<ResolvedMapping>]) -> Result<(), PlanError> {
     let mut seen = Vec::<(&Href, &Href)>::new(); // Contains (href_a, href_b)
 
     for mapping in mappings {
         if let Some(conflict) = seen.iter().find_map(|s| {
             if s.0 == &mapping.a.href {
-                Some(PlanError::ConflictingMappings(Side::A, s.0.to_string()))
+                Some(PlanError::ConflictingMappings(Side::A, s.0.clone()))
             } else if s.1 == &mapping.b.href {
-                Some(PlanError::ConflictingMappings(Side::B, s.1.to_string()))
+                Some(PlanError::ConflictingMappings(Side::B, s.1.clone()))
             } else {
                 None
             }
@@ -224,9 +240,9 @@ fn check_for_duplicate_mappings(mappings: &[ResolvedMapping]) -> Result<(), Plan
 /// Identifies which two collections (one from each storage) are mapped to each other.
 #[derive(Debug, PartialEq)]
 pub struct ResolvedMapping {
-    alias: String,
-    a: ResolvedCollection,
-    b: ResolvedCollection,
+    pub(super) alias: String,
+    pub(super) a: ResolvedCollection,
+    pub(super) b: ResolvedCollection,
 }
 
 impl ResolvedMapping {
@@ -264,33 +280,10 @@ impl ResolvedMapping {
                 b: ResolvedCollection::from_declaration(description, disco_b, storage_b).await?,
             }),
             SyncedCollection::Mapped { a, b, alias } => Ok(ResolvedMapping {
-                alias: alias.to_string(),
+                alias: alias.clone(),
                 a: ResolvedCollection::from_declaration(a, disco_a, storage_a).await?,
                 b: ResolvedCollection::from_declaration(b, disco_b, storage_b).await?,
             }),
-        }
-    }
-
-    /// Create a new mapping with a given alias.
-    ///
-    /// # Panics
-    ///
-    /// If the given alias is not a valid [`CollectionId`].
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn new_with_alias(alias: &str) -> ResolvedMapping {
-        ResolvedMapping {
-            alias: alias.into(),
-            a: ResolvedCollection {
-                id: Some(alias.parse().unwrap()),
-                href: alias.into(),
-                exists: true,
-            },
-            b: ResolvedCollection {
-                id: Some(alias.parse().unwrap()),
-                href: alias.into(),
-                exists: true,
-            },
         }
     }
 }
@@ -304,9 +297,9 @@ impl std::fmt::Display for ResolvedMapping {
 /// Collection as resolved based on existing data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedCollection {
-    id: Option<CollectionId>,
-    href: Href,
-    exists: bool,
+    pub(super) id: Option<CollectionId>,
+    pub(super) href: Href,
+    pub(super) exists: bool,
 }
 
 impl ResolvedCollection {
@@ -401,141 +394,11 @@ fn resolve_mapping_counterpart(
     }
 }
 
-/// Actions required to sync a collection between two storages.
-#[derive(Debug)]
-pub struct CollectionPlan {
-    /// Actions for this collection.
-    pub action: CollectionAction,
-    /// Actions for items inside this collection.
-    pub items: Vec<ItemAction>,
-    /// Actions for properties which describe this collection.
-    pub properties: Vec<PropertyPlan>,
-    pub(super) mapping: ResolvedMapping,
-}
-
-impl CollectionPlan {
-    fn no_action(uid: MappingUid, mapping: ResolvedMapping) -> CollectionPlan {
-        CollectionPlan {
-            action: CollectionAction::NoAction(uid),
-            items: Vec::new(),
-            properties: Vec::new(),
-            mapping,
-        }
-    }
-
-    /// Calculate actions to sync a collection between two storages.
-    async fn new(
-        pair: &StoragePair,
-        mapping: ResolvedMapping,
-        status: Option<&StatusDatabase>,
-    ) -> Result<CollectionPlan, PlanError> {
-        let (href_a, href_b) = (&mapping.a.href, &mapping.b.href);
-        let mapping_uid = status
-            .map(|s| s.get_mapping_uid(href_a, href_b))
-            .transpose()?
-            .flatten();
-
-        let (items_a, items_b) = tokio::try_join!(
-            items_for_collection(status, pair.storage_a(), href_a, Side::A, mapping_uid),
-            items_for_collection(status, pair.storage_b(), href_b, Side::B, mapping_uid),
-        )?;
-
-        let status_uids = match (status, &mapping_uid) {
-            (Some(s), Some(m)) => {
-                let uids = s.all_uids(*m)?;
-                if !uids.is_empty() && pair.on_empty == OnEmpty::Skip {
-                    // Status has entries and we've been told to skip emptying.
-                    if items_a.is_empty() && !items_b.is_empty() {
-                        warn!("Collection {mapping} has been emptied on storage a.",);
-                        return Ok(Self::no_action(*m, mapping));
-                    }
-                    if !items_a.is_empty() && items_b.is_empty() {
-                        warn!("Collection {mapping} has been emptied on storage b.",);
-                        return Ok(Self::no_action(*m, mapping));
-                    }
-                }
-                // If both sides have been emptied, continue to produce a plan.
-                // This plan will clear up the status DB if it still has entries.
-                uids
-            }
-            _ => Vec::with_capacity(0),
-        };
-
-        let all_uids = items_a
-            .iter()
-            .chain(items_b.iter())
-            .map(|i| &i.uid)
-            .chain(status_uids.iter())
-            .collect::<HashSet<_>>(); // Collecting into HashSet removes duplicates.
-
-        let item_actions = all_uids
-            .into_iter()
-            .map(|uid| {
-                let item_a = items_a.iter().find(|i| i.uid == *uid);
-                let item_b = items_b.iter().find(|i| i.uid == *uid);
-
-                let previous = match (status, &mapping_uid) {
-                    (Some(s), Some(m)) => s.get_item_hash_by_uid(*m, uid)?,
-                    _ => None,
-                };
-
-                Ok(ItemAction::for_item(
-                    item_a, item_b, previous, uid, &mapping,
-                ))
-            })
-            .filter_map(Result::transpose)
-            .collect::<Result<Vec<_>, PlanError>>()?;
-
-        let mut collection_action =
-            CollectionAction::new(mapping.a.exists, mapping.b.exists, mapping_uid);
-
-        if let CollectionAction::Delete(uid, _) = collection_action {
-            if pair.on_delete == OnDelete::Skip {
-                collection_action = CollectionAction::NoAction(uid);
-            }
-        }
-
-        let property_actions = if let CollectionAction::Delete(_, _) = collection_action {
-            Vec::new()
-        } else {
-            PropertyPlan::create_for_collection(pair, &mapping, status, mapping_uid).await?
-        };
-
-        Ok(CollectionPlan {
-            action: collection_action,
-            items: item_actions,
-            properties: property_actions,
-            mapping,
-        })
-    }
-
-    /// Return the friendly alias (used mostly for logging and presentational purposes).
-    #[must_use]
-    pub fn alias(&self) -> &str {
-        &self.mapping.alias
-    }
-
-    /// Returns `true` if executing this plan is nilpotent.
-    fn is_noop(&self) -> bool {
-        if let CollectionAction::NoAction(_) = self.action {
-            self.items.is_empty() && self.properties.is_empty()
-        } else {
-            false
-        }
-    }
-}
-
 /// Item state with data present.
 #[derive(PartialEq, Debug, Clone)]
 pub struct ItemWithData {
-    /// Path to the item.
-    pub href: Href,
-    /// UID of the item.
-    pub uid: String,
-    /// Etag of the item.
-    pub etag: crate::Etag,
-    /// Normalised hash of the item.
-    pub hash: ItemHash,
+    /// Metadata and state for this item.
+    pub state: ItemState,
     /// Data for this version of the item.
     pub data: Item,
 }
@@ -545,8 +408,8 @@ impl ItemWithData {
     #[must_use]
     pub fn to_item_ver(&self) -> ItemVersion {
         ItemVersion {
-            href: self.href.clone(),
-            etag: self.etag.clone(),
+            href: self.state.href.clone(),
+            etag: self.state.etag.clone(),
         }
     }
 }
@@ -554,8 +417,8 @@ impl ItemWithData {
 impl From<ItemWithData> for ItemVersion {
     fn from(value: ItemWithData) -> Self {
         ItemVersion {
-            href: value.href,
-            etag: value.etag,
+            href: value.state.href,
+            etag: value.state.etag,
         }
     }
 }
@@ -565,22 +428,6 @@ impl From<ItemWithData> for ItemVersion {
 pub struct StatusVersions {
     pub a: ItemVersion,
     pub b: ItemVersion,
-}
-
-/// Operation to execute on an item during synchronising.
-///
-/// These actions contain all data necessary to execute them and update the status database. They
-/// only lack a [`MappingUid`], since this may be resolved at execution time (e.g.: if the
-/// collection does not exist).
-// TODO: they could contain an `Arc<ResolvedMapping>`, which makes them standalone.
-#[derive(PartialEq, Debug, Clone)]
-pub enum ItemAction {
-    /// Only updates the status database, no storage operations needed.
-    StatusOnly(StatusAction),
-    /// Performs a sync operation and updates the status database.
-    Sync(SyncAction),
-    /// Conflict that needs to be resolved externally.
-    Conflict(ConflictInfo),
 }
 
 /// Actions that only affect the status database.
@@ -602,251 +449,6 @@ pub enum StatusAction {
     Clear { uid: String },
 }
 
-/// Sync operations with directional clarity.
-///
-/// Each variant explicitly names which side is being modified (A or B), eliminating
-/// the need for runtime side matching during execution.
-#[derive(PartialEq, Debug, Clone)]
-pub enum SyncAction {
-    /// Create item in storage A from source in storage B.
-    CreateInA {
-        source_b: ItemWithData,
-        collection_a: Href,
-    },
-    /// Create item in storage B from source in storage A.
-    CreateInB {
-        source_a: ItemWithData,
-        collection_b: Href,
-    },
-    /// Update item in storage A with data from storage B.
-    UpdateA {
-        source_b: ItemWithData,
-        target_a: ItemVersion,
-        old: StatusVersions,
-    },
-    /// Update item in storage B with data from storage A.
-    UpdateB {
-        source_a: ItemWithData,
-        target_b: ItemVersion,
-        old: StatusVersions,
-    },
-    /// Delete item from storage A.
-    DeleteA { target_a: ItemVersion, uid: String },
-    /// Delete item from storage B.
-    DeleteB { target_b: ItemVersion, uid: String },
-}
-
-/// Conflict information for items that have diverged.
-#[derive(PartialEq, Debug, Clone)]
-pub struct ConflictInfo {
-    pub a: ItemState,
-    pub b: ItemState,
-    pub old: Option<StatusVersions>,
-    pub collection_a: Href,
-    pub collection_b: Href,
-}
-
-/// Convert `ItemState` to `ItemWithData`.
-///
-/// # Panics
-///
-/// Panics if data is not present. This indicates a programming error - all items should have
-/// data loaded during the planning phase.
-fn ensure_item_data(state: &ItemState) -> ItemWithData {
-    ItemWithData {
-        href: state.href.clone(),
-        uid: state.uid.clone(),
-        etag: state.etag.clone(),
-        hash: state.hash.clone(),
-        data: state
-            .data
-            .clone()
-            .expect("Item data must be present during planning"),
-    }
-}
-
-impl ItemAction {
-    #[must_use]
-    #[allow(clippy::too_many_lines)]
-    fn for_item(
-        current_a: Option<&ItemState>,
-        current_b: Option<&ItemState>,
-        previous: Option<StatusForItem>,
-        uid: &str,
-        mapping: &ResolvedMapping,
-    ) -> Option<ItemAction> {
-        match (current_a, current_b, previous) {
-            (None, None, None) => unreachable!("no action for item that doesn't exist anywhere"),
-            (None, None, Some(_)) => Some(ItemAction::StatusOnly(StatusAction::Clear {
-                uid: uid.to_string(),
-            })),
-            (None, Some(b), None) => Some(ItemAction::Sync(SyncAction::CreateInA {
-                source_b: ensure_item_data(b),
-                collection_a: mapping.a().href().clone(),
-            })),
-            (None, Some(b), Some(prev)) => {
-                if b.hash == prev.hash {
-                    // B hasn't changed → delete from B
-                    Some(ItemAction::Sync(SyncAction::DeleteB {
-                        target_b: b.to_item_ver(),
-                        uid: b.uid.clone(),
-                    }))
-                } else {
-                    warn!("Item deleted in A but changed in B: {}.", b.uid);
-                    Some(ItemAction::Sync(SyncAction::CreateInA {
-                        source_b: ensure_item_data(b),
-                        collection_a: mapping.a().href().clone(),
-                    }))
-                }
-            }
-            (Some(a), None, None) => Some(ItemAction::Sync(SyncAction::CreateInB {
-                source_a: ensure_item_data(a),
-                collection_b: mapping.b().href().clone(),
-            })),
-            (Some(a), None, Some(prev)) => {
-                if a.hash == prev.hash {
-                    Some(ItemAction::Sync(SyncAction::DeleteA {
-                        target_a: a.to_item_ver(),
-                        uid: a.uid.clone(),
-                    }))
-                } else {
-                    warn!("Item deleted in B but changed in A: {}.", a.uid);
-                    Some(ItemAction::Sync(SyncAction::CreateInB {
-                        source_a: ensure_item_data(a),
-                        collection_b: mapping.b().href().clone(),
-                    }))
-                }
-            }
-
-            (Some(a), Some(b), Some(prev)) => {
-                if a.hash == b.hash {
-                    // Item is equivalent on both sides.
-                    if a.hash != prev.hash || *a != prev.a || *b != prev.b {
-                        // If content, href or etag have changed, then update the status.
-                        // This prevents fetching the item until it changes again.
-                        Some(ItemAction::StatusOnly(StatusAction::Update {
-                            hash: a.hash.clone(),
-                            old: StatusVersions {
-                                a: prev.a,
-                                b: prev.b,
-                            },
-                            new: StatusVersions {
-                                a: a.to_item_ver(),
-                                b: b.to_item_ver(),
-                            },
-                        }))
-                    } else {
-                        // Item is identical, has not moved, and Etag has not changed.
-                        None
-                    }
-                } else if a.hash == prev.hash {
-                    // Side A has not changed.
-                    Some(ItemAction::Sync(SyncAction::UpdateA {
-                        source_b: ensure_item_data(b),
-                        target_a: a.to_item_ver(),
-                        old: StatusVersions {
-                            a: prev.a,
-                            b: prev.b,
-                        },
-                    }))
-                } else if b.hash == prev.hash {
-                    // Side B has not changed.
-                    Some(ItemAction::Sync(SyncAction::UpdateB {
-                        source_a: ensure_item_data(a),
-                        target_b: b.to_item_ver(),
-                        old: StatusVersions {
-                            a: prev.a,
-                            b: prev.b,
-                        },
-                    }))
-                } else {
-                    // Both sides have changed
-                    Some(ItemAction::Conflict(ConflictInfo {
-                        a: a.clone(),
-                        b: b.clone(),
-                        old: Some(StatusVersions {
-                            a: prev.a,
-                            b: prev.b,
-                        }),
-                        collection_a: mapping.a().href().clone(),
-                        collection_b: mapping.b().href().clone(),
-                    }))
-                }
-            }
-
-            (Some(a), Some(b), None) => {
-                if a.hash == b.hash {
-                    Some(ItemAction::StatusOnly(StatusAction::Insert {
-                        uid: a.uid.clone(),
-                        hash: a.hash.clone(),
-                        versions: StatusVersions {
-                            a: a.to_item_ver(),
-                            b: b.to_item_ver(),
-                        },
-                    }))
-                } else {
-                    Some(ItemAction::Conflict(ConflictInfo {
-                        a: a.clone(),
-                        b: b.clone(),
-                        old: None,
-                        collection_a: mapping.a().href().clone(),
-                        collection_b: mapping.b().href().clone(),
-                    }))
-                }
-            }
-        }
-    }
-
-    /// If this item is a conflict, rewrite the action to keep data from side A.
-    #[must_use]
-    pub fn keep_a(self) -> Self {
-        match self {
-            ItemAction::Conflict(conflict) => match conflict.old {
-                Some(old) => ItemAction::Sync(SyncAction::UpdateB {
-                    source_a: ensure_item_data(&conflict.a),
-                    target_b: conflict.b.into(),
-                    old,
-                }),
-                None => ItemAction::Sync(SyncAction::CreateInB {
-                    source_a: ensure_item_data(&conflict.a),
-                    collection_b: conflict.collection_b,
-                }),
-            },
-            other => other,
-        }
-    }
-
-    /// If this item is a conflict, rewrite the action to keep data from side B.
-    #[must_use]
-    pub fn keep_b(self) -> Self {
-        match self {
-            ItemAction::Conflict(conflict) => match conflict.old {
-                Some(old) => ItemAction::Sync(SyncAction::UpdateA {
-                    source_b: ensure_item_data(&conflict.b),
-                    target_a: conflict.a.into(),
-                    old,
-                }),
-                None => ItemAction::Sync(SyncAction::CreateInA {
-                    source_b: ensure_item_data(&conflict.b),
-                    collection_a: conflict.collection_a,
-                }),
-            },
-            other => other,
-        }
-    }
-}
-
-impl std::fmt::Display for ItemAction {
-    /// This function is mostly implemented to be used for error reporting.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ItemAction::StatusOnly(action) => write!(f, "{action}"),
-            ItemAction::Sync(action) => write!(f, "{action}"),
-            ItemAction::Conflict(conflict) => write!(f, "conflict (uid: {})", conflict.a.uid),
-        }
-    }
-}
-
 impl std::fmt::Display for StatusAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -859,107 +461,460 @@ impl std::fmt::Display for StatusAction {
     }
 }
 
-impl std::fmt::Display for SyncAction {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            SyncAction::CreateInA { source_b, .. } => {
-                write!(f, "create in storage a (uid: {})", source_b.uid)
+/// Status of a previously synchronised item with its mapping UID.
+pub(super) struct StatusForItemWithUid {
+    pub status: StatusForItem,
+    pub mapping_uid: MappingUid,
+}
+
+/// Data for an item, encoding whether it's changed or unchanged.
+///
+/// # Convention
+///
+/// If an item has changed or is new, then an instance for it shall be of variant `Changed`.
+///
+/// Note that the counter reciprocal is not necessarily true; an item may have changed and
+/// converged back to its original form. In this last case, an item shall be unchanged but of
+/// variant `Changed`.
+#[derive(Clone, PartialEq)]
+pub enum ItemDataSource {
+    /// Item has full data available (new or changed from previous sync).
+    Changed(Item),
+    /// Item is unchanged from previous sync.
+    Unchanged {
+        mapping_uid: MappingUid,
+        previous_hash: ItemHash,
+        previous_a: ItemVersion,
+        previous_b: ItemVersion,
+    },
+}
+
+impl std::fmt::Debug for ItemDataSource {
+    #[inline]
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let data_info = match &self {
+            ItemDataSource::Changed(_) => "Changed",
+            ItemDataSource::Unchanged { .. } => "Unchanged",
+        };
+        f.write_str(data_info)
+    }
+}
+
+/// Item with data for sync operation planning.
+///
+/// Combines item metadata with data content, encoding whether it's changed or unchanged
+/// from the previous sync. Used exclusively in the operation planning phase to determine
+/// what sync operations to perform.
+#[derive(PartialEq, Clone, Debug)]
+pub struct ItemForPlanning {
+    /// Metadata for the item.
+    pub state: ItemState,
+    /// Data for this version of the item.
+    pub data: ItemDataSource,
+}
+
+impl PartialEq<ItemVersion> for ItemForPlanning {
+    fn eq(&self, other: &ItemVersion) -> bool {
+        self.state.href.eq(&other.href) && self.state.etag.eq(&other.etag)
+    }
+}
+
+impl ItemForPlanning {
+    /// Create an [`ItemVersion`] by copying the `href` and `etag`.
+    #[must_use]
+    pub fn to_item_ver(&self) -> ItemVersion {
+        self.state.to_item_ver()
+    }
+
+    /// Convert from a pair status for the specified side.
+    ///
+    /// Extracts the appropriate data based on the being queried.
+    pub(super) fn unchanged(pair: &ItemPairStatus, side: Side) -> ItemForPlanning {
+        use crate::sync::status::Side;
+
+        let current = match side {
+            Side::A => &pair.status.a,
+            Side::B => &pair.status.b,
+        };
+
+        ItemForPlanning {
+            state: ItemState {
+                href: current.href.clone(),
+                uid: pair.status.uid.clone(),
+                etag: current.etag.clone(),
+                hash: pair.status.hash.clone(),
+            },
+            data: ItemDataSource::Unchanged {
+                mapping_uid: pair.mapping_uid,
+                previous_hash: pair.status.hash.clone(),
+                previous_a: pair.status.a.clone(),
+                previous_b: pair.status.b.clone(),
+            },
+        }
+    }
+}
+
+/// Convert `ItemForPlanning` to `ItemWithData` with given data.
+#[must_use]
+fn item_with_data(item: &ItemForPlanning, data: &Item) -> ItemWithData {
+    ItemWithData {
+        state: item.state.clone(),
+        data: data.clone(),
+    }
+}
+
+/// Handle case where item exists on neither side.
+fn plan_neither_exists(
+    previous: Option<StatusForItemWithUid>,
+    uid: &str,
+    on_complete: Option<DeletionCompletionHandle>,
+) -> ItemOp {
+    match previous {
+        None => unreachable!("no action for item that doesn't exist anywhere"),
+        Some(prev) => {
+            // Was in status, now deleted from both. Clear status.
+            ItemOp::StatusOnly(StatusOnly {
+                action: StatusAction::Clear {
+                    uid: uid.to_string(),
+                },
+                mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
+                on_complete,
+            })
+        }
+    }
+}
+
+/// Handle case where item exists only on side B.
+fn plan_only_b_exists(
+    b: &ItemForPlanning,
+    previous: Option<StatusForItemWithUid>,
+    mapping: &ResolvedMapping,
+    mapping_uid_source: MappingUidSource,
+    on_complete: Option<DeletionCompletionHandle>,
+) -> ItemOp {
+    match &b.data {
+        ItemDataSource::Changed(data_b) => match previous {
+            None => ItemOp::CreateInA(CreateInA {
+                source_b: item_with_data(b, data_b),
+                collection_a: mapping.a().href().clone(),
+                mapping_uid: mapping_uid_source,
+                on_complete,
+            }),
+            Some(prev) => {
+                if b.state.hash == prev.status.hash {
+                    ItemOp::DeleteB(DeleteB {
+                        target_b: b.to_item_ver(),
+                        uid: b.state.uid.clone(),
+                        mapping_uid: prev.mapping_uid,
+                        on_complete,
+                    })
+                } else {
+                    warn!("Item deleted in A but changed in B: {}.", b.state.uid);
+                    ItemOp::CreateInA(CreateInA {
+                        source_b: item_with_data(b, data_b),
+                        collection_a: mapping.a().href().clone(),
+                        mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
+                        on_complete,
+                    })
+                }
             }
-            SyncAction::CreateInB { source_a, .. } => {
-                write!(f, "create in storage b (uid: {})", source_a.uid)
+        },
+        ItemDataSource::Unchanged { mapping_uid, .. } => ItemOp::DeleteB(DeleteB {
+            target_b: b.to_item_ver(),
+            uid: b.state.uid.clone(),
+            mapping_uid: *mapping_uid,
+            on_complete,
+        }),
+    }
+}
+
+/// Handle case where item exists only on side A.
+fn plan_only_a_exists(
+    a: &ItemForPlanning,
+    previous: Option<StatusForItemWithUid>,
+    mapping: &ResolvedMapping,
+    mapping_uid_source: MappingUidSource,
+    on_complete: Option<DeletionCompletionHandle>,
+) -> ItemOp {
+    match &a.data {
+        ItemDataSource::Changed(data_a) => match previous {
+            None => ItemOp::CreateInB(CreateInB {
+                source_a: item_with_data(a, data_a),
+                collection_b: mapping.b().href().clone(),
+                mapping_uid: mapping_uid_source,
+                on_complete,
+            }),
+            Some(prev) => {
+                if a.state.hash == prev.status.hash {
+                    ItemOp::DeleteA(DeleteA {
+                        target_a: a.to_item_ver(),
+                        uid: a.state.uid.clone(),
+                        mapping_uid: prev.mapping_uid,
+                        on_complete,
+                    })
+                } else {
+                    warn!("Item deleted in B but changed in A: {}.", a.state.uid);
+                    ItemOp::CreateInB(CreateInB {
+                        source_a: item_with_data(a, data_a),
+                        collection_b: mapping.b().href().clone(),
+                        mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
+                        on_complete,
+                    })
+                }
             }
-            SyncAction::UpdateA { source_b, .. } => {
-                write!(f, "update in storage a (href: {})", source_b.href)
+        },
+        ItemDataSource::Unchanged { mapping_uid, .. } => ItemOp::DeleteA(DeleteA {
+            target_a: a.to_item_ver(),
+            uid: a.state.uid.clone(),
+            mapping_uid: *mapping_uid,
+            on_complete,
+        }),
+    }
+}
+
+/// Handle case where item exists on both sides.
+#[allow(clippy::too_many_lines)]
+fn plan_both_exist(
+    a: &ItemForPlanning,
+    b: &ItemForPlanning,
+    previous: Option<StatusForItemWithUid>,
+    mapping: &Arc<ResolvedMapping>,
+    mapping_uid_source: MappingUidSource,
+    on_complete: Option<DeletionCompletionHandle>,
+) -> Option<ItemOp> {
+    match (&a.data, &b.data) {
+        (ItemDataSource::Changed(data_a), ItemDataSource::Changed(data_b)) => match previous {
+            None => {
+                if a.state.hash == b.state.hash {
+                    Some(ItemOp::StatusOnly(StatusOnly {
+                        action: StatusAction::Insert {
+                            uid: a.state.uid.clone(),
+                            hash: a.state.hash.clone(),
+                            versions: StatusVersions {
+                                a: a.to_item_ver(),
+                                b: b.to_item_ver(),
+                            },
+                        },
+                        mapping_uid: mapping_uid_source.clone(),
+                        on_complete,
+                    }))
+                } else {
+                    Some(ItemOp::Conflict {
+                        info: ConflictInfo {
+                            a: item_with_data(a, data_a),
+                            b: item_with_data(b, data_b),
+                            old: None,
+                            collection_a: mapping.a().href().clone(),
+                            collection_b: mapping.b().href().clone(),
+                        },
+                        mapping: mapping.clone(),
+                        mapping_uid: mapping_uid_source,
+                        deletion_completion: on_complete,
+                    })
+                }
             }
-            SyncAction::UpdateB { source_a, .. } => {
-                write!(f, "update in storage b (href: {})", source_a.href)
+            Some(prev) => {
+                let a_changed = a.state.hash != prev.status.hash;
+                let b_changed = b.state.hash != prev.status.hash;
+
+                if a.state.hash == b.state.hash {
+                    if a.state.hash != prev.status.hash
+                        || *a != prev.status.a
+                        || *b != prev.status.b
+                    {
+                        Some(ItemOp::StatusOnly(StatusOnly {
+                            action: StatusAction::Update {
+                                hash: a.state.hash.clone(),
+                                old: StatusVersions {
+                                    a: prev.status.a,
+                                    b: prev.status.b,
+                                },
+                                new: StatusVersions {
+                                    a: a.to_item_ver(),
+                                    b: b.to_item_ver(),
+                                },
+                            },
+                            mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
+                            on_complete,
+                        }))
+                    } else {
+                        None
+                    }
+                } else if !a_changed {
+                    Some(ItemOp::UpdateA(UpdateA {
+                        source_b: item_with_data(b, data_b),
+                        target_a: a.to_item_ver(),
+                        old: StatusVersions {
+                            a: prev.status.a,
+                            b: prev.status.b,
+                        },
+                        mapping_uid: prev.mapping_uid,
+                        on_complete,
+                    }))
+                } else if !b_changed {
+                    Some(ItemOp::UpdateB(UpdateB {
+                        source_a: item_with_data(a, data_a),
+                        target_b: b.to_item_ver(),
+                        old: StatusVersions {
+                            a: prev.status.a,
+                            b: prev.status.b,
+                        },
+                        mapping_uid: prev.mapping_uid,
+                        on_complete,
+                    }))
+                } else {
+                    Some(ItemOp::Conflict {
+                        info: ConflictInfo {
+                            a: item_with_data(a, data_a),
+                            b: item_with_data(b, data_b),
+                            old: Some(StatusVersions {
+                                a: prev.status.a,
+                                b: prev.status.b,
+                            }),
+                            collection_a: mapping.a().href().clone(),
+                            collection_b: mapping.b().href().clone(),
+                        },
+                        mapping: Arc::clone(mapping),
+                        mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
+                        deletion_completion: on_complete,
+                    })
+                }
             }
-            SyncAction::DeleteA { uid, .. } => {
-                write!(f, "delete in storage a (uid: {uid})")
+        },
+        (
+            ItemDataSource::Changed(data_a),
+            ItemDataSource::Unchanged {
+                mapping_uid,
+                previous_hash,
+                previous_a,
+                previous_b,
+            },
+        ) => {
+            if a.state.hash == *previous_hash {
+                None
+            } else {
+                Some(ItemOp::UpdateB(UpdateB {
+                    source_a: item_with_data(a, data_a),
+                    target_b: b.to_item_ver(),
+                    old: StatusVersions {
+                        a: previous_a.clone(),
+                        b: previous_b.clone(),
+                    },
+                    mapping_uid: *mapping_uid,
+                    on_complete,
+                }))
             }
-            SyncAction::DeleteB { uid, .. } => {
-                write!(f, "delete in storage b (uid: {uid})")
+        }
+        (
+            ItemDataSource::Unchanged {
+                mapping_uid,
+                previous_hash,
+                previous_a,
+                previous_b,
+            },
+            ItemDataSource::Changed(data_b),
+        ) => {
+            if b.state.hash == *previous_hash {
+                None
+            } else {
+                Some(ItemOp::UpdateA(UpdateA {
+                    source_b: item_with_data(b, data_b),
+                    target_a: a.to_item_ver(),
+                    old: StatusVersions {
+                        a: previous_a.clone(),
+                        b: previous_b.clone(),
+                    },
+                    mapping_uid: *mapping_uid,
+                    on_complete,
+                }))
+            }
+        }
+        (
+            ItemDataSource::Unchanged {
+                mapping_uid,
+                previous_a,
+                previous_b,
+                ..
+            },
+            ItemDataSource::Unchanged { .. },
+        ) => {
+            // Both unchanged.
+            if *a != *previous_a || *b != *previous_b {
+                Some(ItemOp::StatusOnly(StatusOnly {
+                    action: StatusAction::Update {
+                        hash: a.state.hash.clone(),
+                        old: StatusVersions {
+                            a: previous_a.clone(),
+                            b: previous_b.clone(),
+                        },
+                        new: StatusVersions {
+                            a: a.to_item_ver(),
+                            b: b.to_item_ver(),
+                        },
+                    },
+                    mapping_uid: MappingUidSource::Immediate(*mapping_uid),
+                    on_complete,
+                }))
+            } else {
+                // Completely unchanged → no op
+                None
             }
         }
     }
 }
 
-/// Operation to execute on a collection during synchronising.
-#[derive(PartialEq, Debug, Clone)]
-pub enum CollectionAction {
-    NoAction(MappingUid),
-    SaveToStatus,
-    CreateInOne(Side),
-    CreateInBoth,
-    Delete(MappingUid, Side),
-}
+/// Generate an item operation based on current state and previous synchronisation status.
+///
+/// See the convention documented in [`ItemDataSource`]!
+pub(super) fn generate_item_operation(
+    current_a: Option<&ItemForPlanning>,
+    current_b: Option<&ItemForPlanning>,
+    previous: Option<StatusForItemWithUid>,
+    uid: &str,
+    mapping: &Arc<ResolvedMapping>,
+    mapping_uid_source: MappingUidSource,
+    on_complete: Option<&DeletionBarrier>,
+) -> Option<ItemOp> {
+    let on_complete = on_complete.map(DeletionBarrier::completion_handle);
 
-impl CollectionAction {
-    /// Calculate action for a given collection
-    ///
-    /// # Note on collection deletion
-    ///
-    /// Collections should only be deleted if they were found via discovery and discovery is
-    /// still enabled. If it was explicitly removed from the configuration, it should remain.
-    ///
-    /// Therefore, this function should only take as input:
-    ///
-    /// - Explicitly configured collections
-    /// - Discovered collections
-    ///
-    /// This function MUST NOT be called with collections that only exist in the status database.
-    ///
-    /// Collections previously auto-discovered and deleted on both sides should never reach this
-    /// stage. Explicit collections removed from configuration will also not reach this stage.
-    fn new(current_a: bool, current_b: bool, mapping_uid: Option<MappingUid>) -> CollectionAction {
-        match (current_a, current_b, mapping_uid) {
-            (false, false, _) => CollectionAction::CreateInBoth, // Deleted or missing on both sides.
-            (true, true, None) => CollectionAction::SaveToStatus, // New on both sides.
-            (true, true, Some(m)) => CollectionAction::NoAction(m), // No change.
-            (false, true, Some(m)) => CollectionAction::Delete(m, Side::B), // Deleted from A
-            (false, true, None) => CollectionAction::CreateInOne(Side::A), // New in B
-            (true, false, None) => CollectionAction::CreateInOne(Side::B), // New in A
-            (true, false, Some(m)) => CollectionAction::Delete(m, Side::A), // Deleted from B.
-        }
-    }
-
-    fn mapping_uid(&self) -> Option<MappingUid> {
-        match self {
-            CollectionAction::NoAction(mapping_uid) | CollectionAction::Delete(mapping_uid, _) => {
-                Some(*mapping_uid)
-            }
-            _ => None,
-        }
-    }
-}
-
-impl std::fmt::Display for CollectionAction {
-    /// Only the action itself is displayed.
-    ///
-    /// This function is mostly implemented to be used for error reporting.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CollectionAction::NoAction(_) => write!(f, "no action"),
-            CollectionAction::SaveToStatus => write!(f, "save to status"),
-            CollectionAction::CreateInOne(side) => write!(f, "create in storage {side}"),
-            CollectionAction::CreateInBoth => write!(f, "create in both storages"),
-            CollectionAction::Delete(_, side) => write!(f, "delete from {side}"),
+    // Use data presence to determine the operation
+    // Invariant: data.is_some() means new or changed, data.is_none() means unchanged
+    match (current_a, current_b) {
+        (None, None) => Some(plan_neither_exists(previous, uid, on_complete)),
+        (None, Some(b)) => Some(plan_only_b_exists(
+            b,
+            previous,
+            mapping,
+            mapping_uid_source,
+            on_complete,
+        )),
+        (Some(a), None) => Some(plan_only_a_exists(
+            a,
+            previous,
+            mapping,
+            mapping_uid_source,
+            on_complete,
+        )),
+        (Some(a), Some(b)) => {
+            plan_both_exist(a, b, previous, mapping, mapping_uid_source, on_complete)
         }
     }
 }
 
 /// Returns the state of all items for a collection.
 ///
-/// Returns only items that currently exist in the remote storage.
-/// Only items that have changed shall have any `data`.
-/// If an item has changed `href`, the updated `href` is returned.
-async fn items_for_collection(
+/// This loads item state from storage, using the status database to optimize fetching
+/// by skipping items that haven't changed according to their etags.
+pub(super) async fn items_for_collection(
     status: Option<&StatusDatabase>,
     storage: &dyn Storage,
     collection: &Href,
     side: Side,
     mapping_uid: Option<MappingUid>,
-) -> Result<Vec<ItemState>, PlanError> {
+) -> Result<Vec<ItemForPlanning>, PlanError> {
+    use crate::base::FetchedItem;
+    use log::debug;
+
     debug!("Resolving state for collection: {collection}.");
     let mut items = Vec::new();
 
@@ -974,14 +929,13 @@ async fn items_for_collection(
 
         for item_ver in listed_items {
             if let Some(m) = mapping_uid {
-                if let Some(prev_item) = status.get_item_by_href(side, &item_ver.href, m)? {
-                    if prev_item.etag == item_ver.etag {
-                        // Item has not changed; nothing to fetch.
-                        items.push(prev_item);
+                if let Some(from_status) = status.get_item_by_href(side, &item_ver.href, m)? {
+                    if from_status.etag(side) == &item_ver.etag {
+                        items.push(ItemForPlanning::unchanged(&from_status, side));
                         continue;
-                    } // else: item has changed
-                } // else: item is new OR item has moved
-            } // else: new mapping
+                    }
+                }
+            }
             to_prefetch.push(item_ver.href);
         }
 
@@ -997,140 +951,176 @@ async fn items_for_collection(
 
     let prefetched = prefetched
         .into_iter()
-        .map(|FetchedItem { href, item, etag }| ItemState {
-            href,
-            uid: item.ident(),
-            etag,
-            hash: item.hash(),
-            data: Some(item),
+        .map(|FetchedItem { href, item, etag }| ItemForPlanning {
+            state: ItemState {
+                href,
+                uid: item.ident(),
+                etag,
+                hash: item.hash(),
+            },
+            data: ItemDataSource::Changed(item),
         });
     items.extend(prefetched);
 
     Ok(items)
 }
 
-#[derive(Debug)]
-pub enum PropertyAction {
-    Write { value: String, side: Side },
-    Delete(Side),
-    ClearStatus,
-    UpdateStatus { value: String },
-    Conflict,
-}
-
-impl std::fmt::Display for PropertyAction {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            PropertyAction::Write { value, side } => write!(f, "Write to {side}: {value}"),
-            PropertyAction::Delete(side) => write!(f, "Delete in {side}"),
-            PropertyAction::ClearStatus => write!(f, "Clear status"),
-            PropertyAction::UpdateStatus { .. } => write!(f, "Update status"),
-            PropertyAction::Conflict => write!(f, "Conflict"),
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct PropertyPlan {
-    pub(super) property: Property,
-    pub(super) action: PropertyAction,
-}
-
-impl PropertyPlan {
-    async fn create_for_collection(
-        pair: &StoragePair,
-        mapping: &ResolvedMapping,
-        status: Option<&StatusDatabase>,
-        uid: Option<MappingUid>,
-    ) -> Result<Vec<PropertyPlan>, PlanError> {
-        let (props_a, props_b) = match tokio::try_join!(
-            pair.storage_a().list_properties(&mapping.a.href),
-            pair.storage_b().list_properties(&mapping.b.href),
-        ) {
-            Ok((a, b)) => (a, b),
-            Err(error) => {
-                // If a storage doesn't support properties or does not exist,
-                // simply no-op (but don't return error).
-                return if let ErrorKind::DoesNotExist | ErrorKind::Unsupported = error.kind {
-                    Ok(Vec::<PropertyPlan>::new())
-                } else {
-                    Err(error.into())
-                };
-            }
-        };
-
-        let props_status = match (status, uid) {
-            (Some(s), Some(u)) => s.list_properties_for_collection(u)?,
-            _ => Vec::with_capacity(0),
-        };
-
-        let all_props = props_a
-            .iter()
-            .chain(props_b.iter())
-            .map(|p| p.property)
-            .collect::<HashSet<_>>(); // Collecting into HashSet removes duplicates.
-
-        let mut actions = Vec::new();
-        for property in all_props {
-            // TODO: it is safe to POP from the vec and handle owned data.
-            let a = props_a.iter().find(|p| p.property == property);
-            let b = props_b.iter().find(|p| p.property == property);
-            let state = props_status.iter().find(|p| p.property == property.name());
-
-            let action = match (a, b, state) {
-                (None, None, None) => None,
-                (None, None, Some(_)) => Some(PropertyAction::ClearStatus),
-                (None, Some(b), None) => Some(PropertyAction::Write {
-                    value: b.value.clone(),
-                    side: Side::A,
-                }),
-                (None, Some(_), Some(_)) => Some(PropertyAction::Delete(Side::B)),
-                (Some(a), None, None) => Some(PropertyAction::Write {
-                    value: a.value.clone(),
-                    side: Side::B,
-                }),
-                (Some(_), None, Some(_)) => Some(PropertyAction::Delete(Side::A)),
-                (Some(a), Some(b), None) => {
-                    if a.value == b.value {
-                        Some(PropertyAction::UpdateStatus {
-                            value: a.value.clone(),
-                        })
-                    } else {
-                        Some(PropertyAction::Conflict)
-                    }
-                }
-                (Some(a), Some(b), Some(s)) => {
-                    if a.value == b.value {
-                        if s.value == a.value {
-                            None
-                        } else {
-                            Some(PropertyAction::UpdateStatus {
-                                value: a.value.clone(),
-                            })
-                        }
-                    } else if a.value == s.value {
-                        Some(PropertyAction::Write {
-                            value: b.value.clone(),
-                            side: Side::A,
-                        })
-                    } else if b.value == s.value {
-                        Some(PropertyAction::Write {
-                            value: a.value.clone(),
-                            side: Side::B,
-                        })
-                    } else {
-                        Some(PropertyAction::Conflict)
-                    }
-                }
+/// Load properties and directly create property operations.
+#[allow(clippy::too_many_lines)]
+pub(super) async fn load_and_create_property_operations(
+    mapping: &Arc<ResolvedMapping>,
+    mapping_uid: Option<MappingUid>,
+    pair: &StoragePair,
+    status: Option<&StatusDatabase>,
+    deletion_completion: Option<&DeletionBarrier>,
+) -> Result<Vec<PropertyOp>, PlanError> {
+    let (props_a, props_b) = match tokio::try_join!(
+        pair.storage_a().list_properties(mapping.a().href()),
+        pair.storage_b().list_properties(mapping.b().href()),
+    ) {
+        Ok((a, b)) => (a, b),
+        Err(error) => {
+            // If storage doesn't support properties or doesn't exist, return empty
+            return if let ErrorKind::DoesNotExist | ErrorKind::Unsupported = error.kind {
+                Ok(Vec::new())
+            } else {
+                Err(error.into())
             };
-
-            if let Some(action) = action {
-                actions.push(PropertyPlan { property, action });
-            }
         }
+    };
 
-        Ok(actions)
+    let props_status = match (status, mapping_uid) {
+        (Some(s), Some(u)) => s.list_properties_for_collection(u)?,
+        _ => Vec::with_capacity(0),
+    };
+
+    let all_props: HashSet<Property> = props_a
+        .iter()
+        .chain(props_b.iter())
+        .map(|p| p.property)
+        .collect();
+
+    // Properties require a mapping_uid. For new collections (CreateInBoth, SaveToStatus),
+    // we don't have one yet, so we skip properties until the collection is created.
+    let Some(mapping_uid) = mapping_uid else {
+        return Ok(Vec::new());
+    };
+    let deletion_completion_handle = deletion_completion.map(DeletionBarrier::completion_handle);
+
+    let mut operations = Vec::new();
+    for property in all_props {
+        let a = props_a.iter().find(|p| p.property == property);
+        let b = props_b.iter().find(|p| p.property == property);
+        let state_prop = props_status.iter().find(|p| p.property == property.name());
+
+        let operation = match (a, b, state_prop) {
+            (None, None, None) => None,
+            (None, None, Some(_)) => Some(PropertyOp::ClearStatus {
+                property,
+                mapping: mapping.clone(),
+                mapping_uid,
+                deletion_completion: deletion_completion_handle.clone(),
+            }),
+            (None, Some(b), None) => Some(PropertyOp::Write {
+                property,
+                value: b.value.clone(),
+                side: Side::A,
+                mapping: mapping.clone(),
+                mapping_uid,
+                deletion_completion: deletion_completion_handle.clone(),
+            }),
+            (None, Some(_), Some(_)) => Some(PropertyOp::Delete {
+                property,
+                side: Side::B,
+                mapping: mapping.clone(),
+                mapping_uid,
+                deletion_completion: deletion_completion_handle.clone(),
+            }),
+            (Some(a), None, None) => Some(PropertyOp::Write {
+                property,
+                value: a.value.clone(),
+                side: Side::B,
+                mapping: mapping.clone(),
+                mapping_uid,
+                deletion_completion: deletion_completion_handle.clone(),
+            }),
+            (Some(_), None, Some(_)) => Some(PropertyOp::Delete {
+                property,
+                side: Side::A,
+                mapping: mapping.clone(),
+                mapping_uid,
+                deletion_completion: deletion_completion_handle.clone(),
+            }),
+            (Some(a), Some(b), None) => {
+                if a.value == b.value {
+                    Some(PropertyOp::UpdateStatus {
+                        property,
+                        value: a.value.clone(),
+                        mapping: mapping.clone(),
+                        mapping_uid,
+                        deletion_completion: deletion_completion_handle.clone(),
+                    })
+                } else {
+                    Some(PropertyOp::PropertyConflict {
+                        property,
+                        value_a: a.value.clone(),
+                        value_b: b.value.clone(),
+                        mapping: mapping.clone(),
+                        mapping_uid,
+                        deletion_completion: deletion_completion_handle.clone(),
+                    })
+                }
+            }
+            (Some(a), Some(b), Some(s)) => {
+                if a.value == b.value {
+                    if s.value == a.value {
+                        None
+                    } else {
+                        Some(PropertyOp::UpdateStatus {
+                            property,
+                            value: a.value.clone(),
+                            mapping: mapping.clone(),
+                            mapping_uid,
+                            deletion_completion: deletion_completion_handle.clone(),
+                        })
+                    }
+                } else if a.value == s.value {
+                    Some(PropertyOp::Write {
+                        property,
+                        value: b.value.clone(),
+                        side: Side::A,
+                        mapping: mapping.clone(),
+                        mapping_uid,
+                        deletion_completion: deletion_completion_handle.clone(),
+                    })
+                } else if b.value == s.value {
+                    Some(PropertyOp::Write {
+                        property,
+                        value: a.value.clone(),
+                        side: Side::B,
+                        mapping: mapping.clone(),
+                        mapping_uid,
+                        deletion_completion: deletion_completion_handle.clone(),
+                    })
+                } else {
+                    Some(PropertyOp::PropertyConflict {
+                        property,
+                        value_a: a.value.clone(),
+                        value_b: b.value.clone(),
+                        mapping: mapping.clone(),
+                        mapping_uid,
+                        deletion_completion: deletion_completion_handle.clone(),
+                    })
+                }
+            }
+        };
+
+        if let Some(op) = operation {
+            operations.push(op);
+        }
     }
+
+    Ok(operations)
 }
 
 #[cfg(test)]
@@ -1144,58 +1134,10 @@ mod test {
         base::Storage,
         sync::{
             declare::{CollectionDescription, StoragePair, SyncedCollection},
-            plan::{Plan, PlanError, create_mappings_for_pair},
+            plan::{PlanError, create_mappings_for_pair},
         },
         vdir::VdirStorage,
     };
-
-    #[tokio::test]
-    async fn test_plan_no_mappings() {
-        let dir_a = Builder::new().prefix("vstorage").tempdir().unwrap();
-        let dir_b = Builder::new().prefix("vstorage").tempdir().unwrap();
-
-        let storage_a = Arc::new(
-            VdirStorage::builder(dir_a.path().to_path_buf().try_into().unwrap())
-                .unwrap()
-                .build(ItemKind::Calendar),
-        );
-        let storage_b = Arc::from(
-            VdirStorage::builder(dir_b.path().to_path_buf().try_into().unwrap())
-                .unwrap()
-                .build(ItemKind::Calendar),
-        );
-
-        // This sync would be a no-op, but it's not "wrong".
-        let pair = StoragePair::new(storage_a.clone(), storage_b.clone());
-        assert!(Plan::new(&pair, None).await.is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_plan_simple_mapping() {
-        let dir_a = Builder::new().prefix("vstorage").tempdir().unwrap();
-        let dir_b = Builder::new().prefix("vstorage").tempdir().unwrap();
-
-        let storage_a = Arc::new(
-            VdirStorage::builder(dir_a.path().to_path_buf().try_into().unwrap())
-                .unwrap()
-                .build(ItemKind::Calendar),
-        );
-        let storage_b = Arc::from(
-            VdirStorage::builder(dir_b.path().to_path_buf().try_into().unwrap())
-                .unwrap()
-                .build(ItemKind::Calendar),
-        );
-        // This sync is okay.
-        let collection = CollectionId::from_str("test").unwrap();
-        let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
-            .with_mapping(SyncedCollection::direct(collection));
-
-        let mappings = create_mappings_for_pair(&pair).await.unwrap();
-        assert_eq!(mappings.len(), 1);
-
-        let plan = Plan::new(&pair, None).await.unwrap();
-        assert_eq!(plan.collection_plans.len(), 1);
-    }
 
     #[tokio::test]
     async fn test_plan_duplicate_mapping() {
@@ -1282,9 +1224,8 @@ mod test {
             .with_all_from_b();
 
         let mappings = create_mappings_for_pair(&pair).await.unwrap();
+        // When the same collection exists on both sides and we discover from both,
+        // it should result in one mapping (not duplicated).
         assert_eq!(mappings.len(), 1);
-
-        let plan = Plan::new(&pair, None).await.unwrap();
-        assert_eq!(plan.collection_plans.len(), 1);
     }
 }

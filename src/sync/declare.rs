@@ -78,11 +78,10 @@ impl SyncedCollection {
 /// A pair of storage that are to be synchronised.
 ///
 /// This type merely wraps around the declaration of what shall be synchronised. It can be
-/// constructed offline and is the entry point to create a [`Plan`] and then execute it.
+/// constructed offline and is the entry point to generate a stream of operations via
+/// [`Plan::new`](super::plan::Plan::new) and then execute them.
 ///
 /// New pairs can be created via [`StoragePair::new`].
-///
-/// [`Plan`]: crate::sync::plan::Plan
 #[derive(Clone)]
 pub struct StoragePair {
     pub(super) storage_a: Arc<dyn Storage>,
