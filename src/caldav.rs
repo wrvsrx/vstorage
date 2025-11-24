@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use http::{Request, Response, StatusCode, Uri};
 use hyper::body::Incoming;
 use libdav::CalDavClient;
+use libdav::caldav::{CheckCalDavSupport, CreateCalendar, FindCalendarHomeSet, FindCalendars};
 use libdav::dav::mime_types;
 use tower::Service;
 
@@ -69,9 +70,10 @@ where
             .ok_or_else(|| Error::new(ErrorKind::Unavailable, "no user principal found"))?;
         let calendar_home_set = self
             .client
-            .find_calendar_home_set(&principal)
+            .request(FindCalendarHomeSet::new(&principal))
             .await
-            .map_err(|e| Error::new(ErrorKind::Io, e))?;
+            .map_err(|e| Error::new(ErrorKind::Io, e))?
+            .home_sets;
 
         Ok(CalDavStorage {
             client: self.client,
@@ -124,7 +126,7 @@ where
 
     async fn check(&self) -> Result<()> {
         self.client
-            .check_support(&self.client.base_url)
+            .request(CheckCalDavSupport::new(&self.client.base_url))
             .await
             .map_err(|e| Error::new(ErrorKind::Uncategorised, e))
     }
@@ -139,7 +141,12 @@ where
     async fn discover_collections(&self) -> Result<Discovery> {
         let mut collections = Vec::new();
         for home in &self.calendar_home_set {
-            collections.append(&mut self.client.find_calendars(home).await?);
+            let mut response = self
+                .client
+                .request(FindCalendars::new(home))
+                .await
+                .map_err(|e| Error::new(ErrorKind::Io, e))?;
+            collections.append(&mut response.calendars);
         }
 
         collections
@@ -157,7 +164,7 @@ where
     async fn create_collection(&self, href: &str) -> Result<Collection> {
         self.client
             // TODO: support different item types.
-            .create_calendar(href, &[])
+            .request(CreateCalendar::new(href))
             .await
             .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?;
         Ok(Collection::new(href.to_string()))

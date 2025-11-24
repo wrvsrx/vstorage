@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use http::{Request, Response, StatusCode, Uri};
 use hyper::body::Incoming;
 use libdav::CardDavClient;
+use libdav::carddav::{CheckCardDavSupport, FindAddressBookHomeSet, FindAddressBooks};
 use libdav::dav::mime_types;
 use tower::Service;
 
@@ -69,9 +70,10 @@ where
             .ok_or_else(|| Error::new(ErrorKind::Unavailable, "no user principal found"))?;
         let address_book_home_set = self
             .client
-            .find_address_book_home_set(&principal)
+            .request(FindAddressBookHomeSet::new(&principal))
             .await
-            .map_err(|e| Error::new(ErrorKind::Io, e))?;
+            .map_err(|e| Error::new(ErrorKind::Io, e))?
+            .home_sets;
 
         Ok(CardDavStorage {
             client: self.client,
@@ -124,7 +126,7 @@ where
 
     async fn check(&self) -> Result<()> {
         self.client
-            .check_support(&self.client.base_url)
+            .request(CheckCardDavSupport::new(&self.client.base_url))
             .await
             .map_err(|e| Error::new(ErrorKind::Uncategorised, e))
     }
@@ -139,7 +141,12 @@ where
     async fn discover_collections(&self) -> Result<Discovery> {
         let mut collections = Vec::new();
         for home in &self.address_book_home_set {
-            collections.append(&mut self.client.find_addressbooks(home).await?);
+            let mut response = self
+                .client
+                .request(FindAddressBooks::new(home))
+                .await
+                .map_err(|e| Error::new(ErrorKind::Io, e))?;
+            collections.append(&mut response.addressbooks);
         }
 
         collections
