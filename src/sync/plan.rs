@@ -744,10 +744,10 @@ fn plan_both_exist(
                     Some(ItemOp::UpdateA(UpdateA {
                         source_b: item_with_data(b, data_b),
                         target_a: a.to_item_ver(),
-                        old: StatusVersions {
+                        old: Some(StatusVersions {
                             a: prev.status.a,
                             b: prev.status.b,
-                        },
+                        }),
                         mapping_uid: prev.mapping_uid,
                         on_complete,
                     }))
@@ -755,10 +755,10 @@ fn plan_both_exist(
                     Some(ItemOp::UpdateB(UpdateB {
                         source_a: item_with_data(a, data_a),
                         target_b: b.to_item_ver(),
-                        old: StatusVersions {
+                        old: Some(StatusVersions {
                             a: prev.status.a,
                             b: prev.status.b,
-                        },
+                        }),
                         mapping_uid: prev.mapping_uid,
                         on_complete,
                     }))
@@ -796,10 +796,10 @@ fn plan_both_exist(
                 Some(ItemOp::UpdateB(UpdateB {
                     source_a: item_with_data(a, data_a),
                     target_b: b.to_item_ver(),
-                    old: StatusVersions {
+                    old: Some(StatusVersions {
                         a: previous_a.clone(),
                         b: previous_b.clone(),
-                    },
+                    }),
                     mapping_uid: *mapping_uid,
                     on_complete,
                 }))
@@ -820,10 +820,10 @@ fn plan_both_exist(
                 Some(ItemOp::UpdateA(UpdateA {
                     source_b: item_with_data(b, data_b),
                     target_a: a.to_item_ver(),
-                    old: StatusVersions {
+                    old: Some(StatusVersions {
                         a: previous_a.clone(),
                         b: previous_b.clone(),
-                    },
+                    }),
                     mapping_uid: *mapping_uid,
                     on_complete,
                 }))

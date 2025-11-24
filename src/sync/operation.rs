@@ -167,7 +167,9 @@ impl From<CreateInB> for ItemOp {
 pub struct UpdateA {
     pub source_b: ItemWithData,
     pub target_a: ItemVersion,
-    pub old: StatusVersions,
+    /// Previous versions from status database.
+    /// Should only be `None` in case of conflict resolution or manual operations.
+    pub old: Option<StatusVersions>,
     pub mapping_uid: MappingUid,
     /// Optional handle to signal collection deletion barrier when this operation completes.
     pub on_complete: Option<DeletionCompletionHandle>,
@@ -184,7 +186,9 @@ impl From<UpdateA> for ItemOp {
 pub struct UpdateB {
     pub source_a: ItemWithData,
     pub target_b: ItemVersion,
-    pub old: StatusVersions,
+    /// Previous versions from status database.
+    /// Should only be `None` in case of conflict resolution or manual operations.
+    pub old: Option<StatusVersions>,
     pub mapping_uid: MappingUid,
     /// Optional handle to signal collection deletion barrier when this operation completes.
     pub on_complete: Option<DeletionCompletionHandle>,

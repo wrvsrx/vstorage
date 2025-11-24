@@ -518,13 +518,25 @@ impl Executor {
             Ok(new_etag_a) => {
                 let new_a = ItemVersion::new(data.target_a.href.clone(), new_etag_a);
                 let new_b = data.source_b.to_item_ver();
-                status.update_item(
-                    &data.source_b.data.hash(),
-                    &data.old.a,
-                    &data.old.b,
-                    &new_a,
-                    &new_b,
-                )
+
+                match &data.old {
+                    // Common case.
+                    Some(old) => status.update_item(
+                        &data.source_b.data.hash(),
+                        &old.a,
+                        &old.b,
+                        &new_a,
+                        &new_b,
+                    ),
+                    // Only possible via conflict resolution.
+                    None => status.insert_item(
+                        data.mapping_uid,
+                        &data.source_b.data.ident(),
+                        &data.source_b.data.hash(),
+                        &new_a,
+                        &new_b,
+                    ),
+                }
             }
             Err(err) => {
                 (self.on_error)(SyncError::new(
@@ -556,13 +568,25 @@ impl Executor {
             Ok(new_etag_b) => {
                 let new_a = data.source_a.to_item_ver();
                 let new_b = ItemVersion::new(data.target_b.href.clone(), new_etag_b);
-                status.update_item(
-                    &data.source_a.data.hash(),
-                    &data.old.a,
-                    &data.old.b,
-                    &new_a,
-                    &new_b,
-                )
+
+                match &data.old {
+                    // Common case.
+                    Some(old) => status.update_item(
+                        &data.source_a.data.hash(),
+                        &old.a,
+                        &old.b,
+                        &new_a,
+                        &new_b,
+                    ),
+                    // Only possible via conflict resolution.
+                    None => status.insert_item(
+                        data.mapping_uid,
+                        &data.source_a.data.ident(),
+                        &data.source_a.data.hash(),
+                        &new_a,
+                        &new_b,
+                    ),
+                }
             }
             Err(err) => {
                 (self.on_error)(SyncError::new(

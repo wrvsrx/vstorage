@@ -12,6 +12,7 @@ use vstorage::ItemKind;
 use vstorage::base::{CreateItemOptions, Storage};
 use vstorage::sync::plan::Plan;
 use vstorage::sync::{
+    conflict::{KeepAResolver, resolve_conflicts},
     declare::{OnDelete, OnEmpty, StoragePair, SyncedCollection},
     execute::Executor,
     operation::{ItemOp, Operation},
@@ -28,8 +29,12 @@ fn random_string(len: usize) -> String {
 }
 
 fn minimal_icalendar(summary: &str) -> anyhow::Result<String> {
-    let mut entry = String::new();
     let uid = random_string(12);
+    minimal_icalendar_with_uid(&uid, summary)
+}
+
+fn minimal_icalendar_with_uid(uid: &str, summary: &str) -> anyhow::Result<String> {
+    let mut entry = String::new();
 
     entry.push_str("BEGIN:VCALENDAR\r\n");
     entry.push_str("VERSION:2.0\r\n");
@@ -691,4 +696,72 @@ async fn empty_on_delete_sync() {
         has_collection_delete,
         "Should generate collection Delete operation for side B"
     );
+}
+
+/// Test conflict resolution when there's no prior sync (old: None).
+#[tokio::test]
+async fn conflict_resolution_first_sync() {
+    let path_a = tempdir().unwrap();
+    let path_b = tempdir().unwrap();
+
+    // Create storage A with an item.
+    let storage_a = VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+        .unwrap()
+        .build(ItemKind::Calendar);
+    let storage_a = Arc::new(storage_a);
+
+    let collection_a = storage_a.create_collection("calendar").await.unwrap();
+    let item_a = minimal_icalendar_with_uid("conflict-test-uid", "Event from A")
+        .unwrap()
+        .into();
+    storage_a
+        .create_item(collection_a.href(), &item_a, CreateItemOptions::default())
+        .await
+        .unwrap();
+
+    // Create storage B with an item. Same UID but conflicting content.
+    let storage_b = VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+        .unwrap()
+        .build(ItemKind::Calendar);
+    let storage_b = Arc::new(storage_b);
+
+    let collection_b = storage_b.create_collection("calendar").await.unwrap();
+    let item_b = minimal_icalendar_with_uid("conflict-test-uid", "Event from B")
+        .unwrap()
+        .into();
+    storage_b
+        .create_item(collection_b.href(), &item_b, CreateItemOptions::default())
+        .await
+        .unwrap();
+
+    // Setup sync with conflict resolution
+
+    let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
+        .with_mapping(SyncedCollection::direct("calendar".parse().unwrap()));
+
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    let resolved = resolve_conflicts(operations, KeepAResolver);
+
+    // Execute the sync
+    Executor::new(drop)
+        .execute_stream(storage_a.clone(), storage_b.clone(), resolved, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Side B should now have content from side A.
+
+    let items_b = storage_b.get_all_items(collection_b.href()).await.unwrap();
+    assert_eq!(items_b.len(), 1);
+    let content_b = items_b[0].item.as_str();
+    assert!(content_b.contains("Event from A"),);
+    assert!(!content_b.contains("Event from B"),);
+
+    // Side A should still have its original content.
+
+    let items_a = storage_a.get_all_items(collection_a.href()).await.unwrap();
+    assert_eq!(items_a.len(), 1);
+    let content_a = items_a[0].item.as_str();
+    assert!(content_a.contains("Event from A"),);
 }

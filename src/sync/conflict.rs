@@ -10,9 +10,7 @@ use crate::Href;
 use crate::base::Property;
 use crate::sync::plan::{ItemWithData, StatusVersions};
 
-use super::operation::{
-    CreateInA, CreateInB, ItemOp, MappingUidSource, PropertyOp, UpdateA, UpdateB,
-};
+use super::operation::{ItemOp, PropertyOp, UpdateA, UpdateB};
 use super::plan::ResolvedMapping;
 use super::status::{MappingUid, Side};
 
@@ -58,24 +56,13 @@ pub struct KeepAResolver;
 
 impl ConflictResolver for KeepAResolver {
     fn resolve_item(&self, conflict: ConflictInfo, mapping_uid: MappingUid) -> ItemOp {
-        match conflict.old {
-            Some(old) => ItemOp::UpdateB(UpdateB {
-                source_a: conflict.a,
-                target_b: conflict.b.into(),
-                old,
-                mapping_uid,
-                on_complete: None,
-            }),
-            None => {
-                // FIXME: update OR create, depending on whether it exists on the other side.
-                ItemOp::CreateInB(CreateInB {
-                    source_a: conflict.a,
-                    collection_b: conflict.collection_b,
-                    mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                    on_complete: None,
-                })
-            }
-        }
+        ItemOp::UpdateB(UpdateB {
+            source_a: conflict.a,
+            target_b: conflict.b.into(),
+            old: conflict.old,
+            mapping_uid,
+            on_complete: None,
+        })
     }
 
     fn resolve_property(
@@ -105,24 +92,13 @@ pub struct KeepBResolver;
 
 impl ConflictResolver for KeepBResolver {
     fn resolve_item(&self, conflict: ConflictInfo, mapping_uid: MappingUid) -> ItemOp {
-        match conflict.old {
-            Some(old) => ItemOp::UpdateA(UpdateA {
-                source_b: conflict.b,
-                target_a: conflict.a.into(),
-                old,
-                mapping_uid,
-                on_complete: None,
-            }),
-            None => {
-                // FIXME: update OR create, depending on whether it exists on the other side.
-                ItemOp::CreateInA(CreateInA {
-                    source_b: conflict.b,
-                    collection_a: conflict.collection_a,
-                    mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                    on_complete: None,
-                })
-            }
-        }
+        ItemOp::UpdateA(UpdateA {
+            source_b: conflict.b,
+            target_a: conflict.a.into(),
+            old: conflict.old,
+            mapping_uid,
+            on_complete: None,
+        })
     }
 
     fn resolve_property(
