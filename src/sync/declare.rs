@@ -141,14 +141,14 @@ impl StoragePair {
 
     /// Returns a reference to storage a.
     #[must_use]
-    pub fn storage_a(&self) -> &dyn Storage {
-        self.storage_a.as_ref()
+    pub fn storage_a(&self) -> &Arc<dyn Storage> {
+        &self.storage_a
     }
 
     /// Returns a reference to storage a.
     #[must_use]
-    pub fn storage_b(&self) -> &dyn Storage {
-        self.storage_b.as_ref()
+    pub fn storage_b(&self) -> &Arc<dyn Storage> {
+        &self.storage_b
     }
 
     /// Action to take when a collection is completely emptied.

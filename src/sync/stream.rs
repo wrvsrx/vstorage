@@ -271,14 +271,14 @@ async fn create_collection_plan(
     let (items_a, items_b) = tokio::try_join!(
         items_for_collection(
             status,
-            pair.storage_a(),
+            pair.storage_a().as_ref(),
             mapping.a().href(),
             Side::A,
             mapping_uid
         ),
         items_for_collection(
             status,
-            pair.storage_b(),
+            pair.storage_b().as_ref(),
             mapping.b().href(),
             Side::B,
             mapping_uid

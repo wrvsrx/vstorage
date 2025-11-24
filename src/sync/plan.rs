@@ -185,7 +185,7 @@ pub(super) async fn create_mappings_for_pair(
                     id: Some(collection.id().clone()),
                     exists: true,
                 },
-                b: resolve_mapping_counterpart(collection, &disco_b, pair.storage_b())?,
+                b: resolve_mapping_counterpart(collection, &disco_b, pair.storage_b().as_ref())?,
             }));
         }
     }
@@ -195,7 +195,7 @@ pub(super) async fn create_mappings_for_pair(
         for collection in disco_b.collections() {
             let mapping = Arc::new(ResolvedMapping {
                 alias: format!("id:{}", collection.id()),
-                a: resolve_mapping_counterpart(collection, &disco_a, pair.storage_a())?,
+                a: resolve_mapping_counterpart(collection, &disco_a, pair.storage_a().as_ref())?,
                 b: ResolvedCollection {
                     href: collection.href().to_string(),
                     id: Some(collection.id().clone()),
