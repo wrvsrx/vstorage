@@ -413,6 +413,7 @@ async fn generate_next_collection_operation(
                         return Some(Ok(Operation::Item(item_op)));
                     }
                     // No operation for this UID, continue to next
+                    continue;
                 }
 
                 // UID iterator exhausted; no more items.
