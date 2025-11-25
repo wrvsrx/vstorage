@@ -765,3 +765,140 @@ async fn conflict_resolution_first_sync() {
     let content_a = items_a[0].item.as_str();
     assert!(content_a.contains("Event from A"),);
 }
+
+/// Test that sync properly iterates iterating through all items.
+#[tokio::test]
+async fn sync_continues_after_unchanged_items() {
+    let dir_a = tempdir().unwrap();
+    let dir_b = tempdir().unwrap();
+
+    let storage_a = Arc::new(
+        VdirStorage::builder(dir_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
+            .build(ItemKind::Calendar),
+    );
+    let storage_b = Arc::new(
+        VdirStorage::builder(dir_b.path().to_path_buf().try_into().unwrap())
+            .unwrap()
+            .build(ItemKind::Calendar),
+    );
+
+    let collection_a = storage_a.create_collection("calendar").await.unwrap();
+    let collection_b = storage_b.create_collection("calendar").await.unwrap();
+
+    // Create the same three items on both sides.
+    let uid1 = "item-one-uid";
+    let uid2 = "item-two-uid";
+    let uid3 = "item-three-uid";
+
+    let opts = CreateItemOptions::default();
+
+    let item1_a = minimal_icalendar_with_uid(uid1, "Event One")
+        .unwrap()
+        .into();
+    let item2_a = minimal_icalendar_with_uid(uid2, "Event Two")
+        .unwrap()
+        .into();
+    let item3_a = minimal_icalendar_with_uid(uid3, "Event Three")
+        .unwrap()
+        .into();
+
+    storage_a
+        .create_item(collection_a.href(), &item1_a, opts.clone())
+        .await
+        .unwrap();
+    storage_a
+        .create_item(collection_a.href(), &item2_a, opts.clone())
+        .await
+        .unwrap();
+    storage_a
+        .create_item(collection_a.href(), &item3_a, opts.clone())
+        .await
+        .unwrap();
+
+    storage_b
+        .create_item(collection_b.href(), &item1_a, opts.clone())
+        .await
+        .unwrap();
+    storage_b
+        .create_item(collection_b.href(), &item2_a, opts.clone())
+        .await
+        .unwrap();
+    storage_b
+        .create_item(collection_b.href(), &item3_a, opts.clone())
+        .await
+        .unwrap();
+
+    let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
+        .with_mapping(SyncedCollection::direct("calendar".parse().unwrap()));
+
+    // Establish baseline in status database.
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let plan = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+
+    Executor::new(drop)
+        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Modify item3 on side A.
+    let items_a = storage_a.get_all_items(collection_a.href()).await.unwrap();
+    let item3_ver = items_a
+        .iter()
+        .find(|i| i.item.ident() == uid3)
+        .expect("item3 should exist");
+
+    let item3_modified = minimal_icalendar_with_uid(uid3, "Event Three MODIFIED")
+        .unwrap()
+        .into();
+    storage_a
+        .update_item(&item3_ver.href, &item3_ver.etag, &item3_modified)
+        .await
+        .unwrap();
+
+    // Items 1 and 2 are unchanged (no operation), item 3 is modified
+    let plan = Plan::new(pair, Some(status.clone())).await.unwrap();
+
+    // Collect all operations to verify the correct ones are generated.
+    let operations: Vec<_> = plan.try_collect().await.unwrap();
+
+    // Should have exactly one item operation: UpdateB for item3.
+    assert_eq!(operations.len(), 1);
+    match &operations[0] {
+        Operation::Item(ItemOp::UpdateB(update)) => {
+            assert!(
+                update
+                    .source_a
+                    .data
+                    .as_str()
+                    .contains("Event Three MODIFIED"),
+                "UpdateB should contain the modified content"
+            );
+        }
+        other => panic!("Expected UpdateB operation, got {:?}", other),
+    }
+
+    let plan = Plan::new(
+        StoragePair::new(storage_a.clone(), storage_b.clone())
+            .with_mapping(SyncedCollection::direct("calendar".parse().unwrap())),
+        Some(status.clone()),
+    )
+    .await
+    .unwrap();
+
+    Executor::new(drop)
+        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status, 4)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Verify item3 is updated on side B.
+    let items_b = storage_b.get_all_items(collection_b.href()).await.unwrap();
+    let item3_b = items_b
+        .iter()
+        .find(|i| i.item.ident() == uid3)
+        .expect("item3 should exist on side B");
+
+    assert!(item3_b.item.as_str().contains("Event Three MODIFIED"),);
+}
