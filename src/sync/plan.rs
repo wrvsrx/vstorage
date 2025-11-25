@@ -395,12 +395,21 @@ fn resolve_mapping_counterpart(
 }
 
 /// Item state with data present.
-#[derive(PartialEq, Debug, Clone)]
+#[derive(PartialEq, Clone)]
 pub struct ItemWithData {
     /// Metadata and state for this item.
     pub state: ItemState,
     /// Data for this version of the item.
     pub data: Item,
+}
+
+impl std::fmt::Debug for ItemWithData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ItemWithData")
+            .field("state", &self.state)
+            .field("data", &"<omitted>")
+            .finish()
+    }
 }
 
 impl ItemWithData {
