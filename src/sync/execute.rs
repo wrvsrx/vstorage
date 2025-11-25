@@ -43,16 +43,33 @@ impl From<StatusError> for StreamError {
 /// stream of actions for keeping collections continuously in sync.
 pub struct Executor {
     on_error: fn(SyncError),
+    concurrency: usize,
 }
 
 impl Executor {
-    /// Create a new instance.
+    /// Create a new instance with default concurrency.
     ///
     /// Use the given `on_error` function to handle non-fatal errors during execution.
     /// Non-fatal errors occur during storage operations (e.g., creating items), while
     /// fatal errors occur when interacting with the status database.
+    ///
+    /// Default concurrency is 4. Use [`with_concurrency`](Self::with_concurrency) to
+    /// customize it.
     pub fn new(on_error: fn(SyncError)) -> Executor {
-        Executor { on_error }
+        Executor {
+            on_error,
+            concurrency: 4,
+        }
+    }
+
+    /// Set the concurrency level for operation execution.
+    ///
+    /// This controls how many operations can execute in parallel. Higher values may improve
+    /// performance but increase resource usage.
+    #[must_use]
+    pub fn with_concurrency(mut self, concurrency: usize) -> Self {
+        self.concurrency = concurrency;
+        self
     }
 
     /// Executes a stream of operations with controlled concurrency.
@@ -72,7 +89,6 @@ impl Executor {
         storage_b: Arc<dyn Storage>,
         operations: impl Stream<Item = Result<Operation, PlanError>>,
         status: &StatusDatabase,
-        concurrency: usize,
     ) -> Result<Result<(), ExecutionError>, StatusError> {
         let a_storage: &dyn Storage = &*storage_a;
         let b_storage: &dyn Storage = &*storage_b;
@@ -80,7 +96,7 @@ impl Executor {
         // Run everything in one big pipeline.
         let result = operations
             .map(|item| item.map_err(StreamError::Planning))
-            .try_for_each_concurrent(concurrency, |operation| async {
+            .try_for_each_concurrent(self.concurrency, |operation| async {
                 self.execute_operation(operation, a_storage, b_storage, status)
                     .await
                     .map_err(StreamError::Status)

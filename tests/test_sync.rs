@@ -131,7 +131,7 @@ async fn sync_only_declared_mappings() {
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
     Executor::new(drop)
-        .execute_stream(populated, empty, operations, &status, 4)
+        .execute_stream(populated, empty, operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -176,7 +176,7 @@ async fn sync_from_a() {
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
     Executor::new(drop)
-        .execute_stream(populated, empty, operations, &status, 4)
+        .execute_stream(populated, empty, operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -233,7 +233,7 @@ async fn sync_from_b() {
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
     Executor::new(drop)
-        .execute_stream(populated, empty, operations, &status, 4)
+        .execute_stream(populated, empty, operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -258,7 +258,7 @@ async fn sync_none() {
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
     Executor::new(drop)
-        .execute_stream(populated, empty, operations, &status, 4)
+        .execute_stream(populated, empty, operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -310,7 +310,7 @@ async fn sync_deletion_from_a() {
     let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
     Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -332,7 +332,7 @@ async fn sync_deletion_from_a() {
 
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
     Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -380,7 +380,7 @@ async fn sync_deletion_from_b() {
     let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
     Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -402,7 +402,7 @@ async fn sync_deletion_from_b() {
 
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
     Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -448,7 +448,7 @@ async fn sync_creation_from_a() {
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_a();
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
     Executor::new(drop)
-        .execute_stream(storage_a, storage_b.clone(), operations, &status, 4)
+        .execute_stream(storage_a, storage_b.clone(), operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -494,7 +494,7 @@ async fn sync_creation_from_b() {
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_b();
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
     Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b, operations, &status, 4)
+        .execute_stream(storage_a.clone(), storage_b, operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -535,7 +535,7 @@ async fn empty_on_empty_skip() {
     let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
     Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -588,7 +588,7 @@ async fn empty_on_empty_sync() {
     let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
     Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -634,7 +634,7 @@ async fn empty_on_delete_skip() {
     let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
     Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -677,7 +677,7 @@ async fn empty_on_delete_sync() {
     let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
     Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status, 4)
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
         .await
         .unwrap()
         .unwrap();
@@ -745,7 +745,7 @@ async fn conflict_resolution_first_sync() {
 
     // Execute the sync
     Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), resolved, &status, 4)
+        .execute_stream(storage_a.clone(), storage_b.clone(), resolved, &status)
         .await
         .unwrap()
         .unwrap();
@@ -837,7 +837,7 @@ async fn sync_continues_after_unchanged_items() {
     let plan = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
     Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status, 4)
+        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
         .await
         .unwrap()
         .unwrap();
@@ -888,7 +888,7 @@ async fn sync_continues_after_unchanged_items() {
     .unwrap();
 
     Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status, 4)
+        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
         .await
         .unwrap()
         .unwrap();

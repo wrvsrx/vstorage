@@ -718,7 +718,6 @@ mod test {
                     storage_b.clone(),
                     futures_util::stream::iter(operations),
                     &status,
-                    4,
                 )
                 .await
                 .unwrap()
