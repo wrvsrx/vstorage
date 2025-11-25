@@ -89,7 +89,7 @@ impl Executor {
         storage_b: Arc<dyn Storage>,
         operations: impl Stream<Item = Result<Operation, PlanError>>,
         status: &StatusDatabase,
-    ) -> Result<Result<(), ExecutionError>, StatusError> {
+    ) -> ExecutionResult {
         let a_storage: &dyn Storage = &*storage_a;
         let b_storage: &dyn Storage = &*storage_b;
 
@@ -678,12 +678,20 @@ pub enum ExecutionError {
     Conflict,
 }
 
+/// Result type for executor operations.
+///
+/// The nested Result structure represents two distinct error layers:
+///
+/// - `Err(_)` reflects a fatal error interacting with the status database.
+/// - `Ok(Err(_))` reflects a non-fatal error executing an operation.
+pub type ExecutionResult = Result<Result<(), ExecutionError>, StatusError>;
+
 async fn delete_collection(
     href: &Href,
     status: &StatusDatabase,
     storage: &dyn Storage,
     mapping_uid: MappingUid,
-) -> Result<Result<(), ExecutionError>, StatusError> {
+) -> ExecutionResult {
     match storage.delete_collection(href).await {
         Ok(()) => Ok(Ok(status.remove_collection(mapping_uid)?)),
         Err(err) => Ok(Err(ExecutionError::Storage(err))),
