@@ -235,16 +235,15 @@ impl StatusDatabase {
         self.conn
             .execute("CREATE UNIQUE INDEX IF NOT EXISTS href_b ON collections(href_b)")?;
 
-        // TODO: Etag should also be NOT NULL
         self.conn.execute(concat!(
             "CREATE TABLE IF NOT EXISTS items (",
             " ident TEXT NOT NULL,",
             " mapping_uid TEXT NOT NULL,",
             " hash TEXT NOT NULL,",
             " href_a TEXT NOT NULL,",
-            " etag_a TEXT,",
+            " etag_a TEXT,", // NOT NULL since schema 4.
             " href_b TEXT NOT NULL,",
-            " etag_b TEXT,",
+            " etag_b TEXT,", // NOT NULL since schema 4.
             " FOREIGN KEY(mapping_uid) REFERENCES collections(uid)",
             ")"
         ))?;
@@ -284,10 +283,41 @@ impl StatusDatabase {
             self.conn.execute("INSERT INTO meta (version) VALUES (3)")?;
             self.conn.execute("COMMIT TRANSACTION")?;
         }
+        if self.get_schema_version()? < 4 {
+            self.conn.execute("BEGIN TRANSACTION")?;
+            // SQLite has not way to alter a table and make it NOT NULL. We need to create a
+            // new table, copy all the data, swap the tables, and then delete the old one.
+            self.conn.execute(concat!(
+                "CREATE TABLE items_new (",
+                " ident TEXT NOT NULL,",
+                " mapping_uid TEXT NOT NULL,",
+                " hash TEXT NOT NULL,",
+                " href_a TEXT NOT NULL,",
+                " etag_a TEXT NOT NULL,",
+                " href_b TEXT NOT NULL,",
+                " etag_b TEXT NOT NULL,",
+                " FOREIGN KEY(mapping_uid) REFERENCES collections(uid)",
+                ")"
+            ))?;
+            self.conn.execute(
+                "INSERT INTO items_new SELECT ident, mapping_uid, hash, href_a, etag_a, href_b, etag_b FROM items"
+            )?;
+            self.conn.execute("DROP TABLE items")?;
+            self.conn.execute("ALTER TABLE items_new RENAME TO items")?;
+
+            // Also recreate indexes.
+            self.conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS by_ident ON items(ident, mapping_uid)",
+            )?;
+            self.conn
+                .execute("CREATE UNIQUE INDEX IF NOT EXISTS by_href ON items(href_b)")?;
+            self.conn.execute("INSERT INTO meta (version) VALUES (4)")?;
+            self.conn.execute("COMMIT TRANSACTION")?;
+        }
         Ok(())
     }
 
-    /// Returns item from status database by href, if it exists AND has an Etag.
+    /// Returns item from status database by href, if it exists.
     pub(super) fn get_item_by_href(
         &self,
         side: Side,
@@ -295,9 +325,8 @@ impl StatusDatabase {
         mapping_uid: MappingUid,
     ) -> Result<Option<ItemPairStatus>, StatusError> {
         let query = vec![
-            "SELECT ident, href_a, href_b, hash, etag_a, etag_b",
-            " FROM items",
-            &format!(" WHERE href_{side} = ? AND etag_{side} IS NOT NULL AND mapping_uid = ?"),
+            "SELECT ident, href_a, href_b, hash, etag_a, etag_b FROM items",
+            &format!(" WHERE href_{side} = ? AND mapping_uid = ?"),
         ]
         .into_iter()
         .collect::<String>();
@@ -306,17 +335,6 @@ impl StatusDatabase {
         statement.bind((2, mapping_uid.0))?;
 
         if let Ok(State::Row) = statement.next() {
-            let etag_a = statement.read::<Option<String>, _>("etag_a")?;
-            let etag_b = statement.read::<Option<String>, _>("etag_b")?;
-
-            // FIXME: etag column should be NOT NULL.
-            let Some(etag_a) = etag_a else {
-                return Ok(None);
-            };
-            let Some(etag_b) = etag_b else {
-                return Ok(None);
-            };
-
             let hash: ItemHash = statement.read::<String, _>("hash")?.parse()?;
             Ok(Some(ItemPairStatus {
                 mapping_uid,
@@ -325,11 +343,11 @@ impl StatusDatabase {
                     hash,
                     a: ItemVersion {
                         href: statement.read::<String, _>("href_a")?,
-                        etag: Etag::from(etag_a),
+                        etag: Etag::from(statement.read::<String, _>("etag_a")?),
                     },
                     b: ItemVersion {
                         href: statement.read::<String, _>("href_b")?,
-                        etag: Etag::from(etag_b),
+                        etag: Etag::from(statement.read::<String, _>("etag_b")?),
                     },
                 },
             }))
