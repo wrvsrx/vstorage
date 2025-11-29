@@ -10,8 +10,12 @@ use async_trait::async_trait;
 use http::{Request, Response, StatusCode, Uri};
 use hyper::body::Incoming;
 use libdav::CalDavClient;
-use libdav::caldav::{CheckCalDavSupport, CreateCalendar, FindCalendarHomeSet, FindCalendars};
-use libdav::dav::mime_types;
+use libdav::caldav::{
+    CheckCalDavSupport, CreateCalendar, FindCalendarHomeSet, FindCalendars, GetCalendarResources,
+};
+use libdav::dav::{
+    Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty, mime_types,
+};
 use tower::Service;
 
 use crate::base::{
@@ -182,9 +186,10 @@ where
     async fn delete_collection(&self, href: &str) -> Result<()> {
         let mut results = self
             .client
-            .get_calendar_resources(href, &[href])
+            .request(GetCalendarResources::new(href).with_hrefs([href]))
             .await
-            .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?;
+            .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?
+            .resources;
 
         if results.len() > 1 {
             return Err(ErrorKind::InvalidData.into());
@@ -217,14 +222,18 @@ where
         }
 
         self.client
-            .delete(href, Some(&etag))
+            .request(Delete::new(href).with_etag(&etag))
             .await
             .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?;
         Ok(())
     }
 
     async fn list_items(&self, collection_href: &str) -> Result<Vec<ItemVersion>> {
-        let response = self.client.list_resources(collection_href).await?;
+        let response = self
+            .client
+            .request(ListResources::new(collection_href))
+            .await?
+            .resources;
         parse_list_items(response)
     }
 
@@ -232,9 +241,10 @@ where
         let collection_href = collection_href_for_item(href)?;
         let mut results = self
             .client
-            .get_calendar_resources(collection_href, &[href])
+            .request(GetCalendarResources::new(collection_href).with_hrefs([href]))
             .await
-            .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?;
+            .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?
+            .resources;
 
         if results.len() != 1 {
             return Err(ErrorKind::InvalidData.into());
@@ -262,9 +272,10 @@ where
         }
         let collection_href = collection_href_for_item(hrefs[0])?;
         self.client
-            .get_calendar_resources(collection_href, hrefs)
+            .request(GetCalendarResources::new(collection_href).with_hrefs(hrefs.iter().copied()))
             .await
             .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?
+            .resources
             .into_iter()
             .filter_map(|resource| match resource.content {
                 Ok(content) => Some(Ok(FetchedItem {
@@ -302,13 +313,9 @@ where
 
         let response = self
             .client
-            .create_resource(
-                &href,
-                item.as_str().as_bytes().to_vec(),
-                mime_types::CALENDAR,
-            )
+            .request(PutResource::new(&href).create(item.as_str(), mime_types::CALENDAR))
             .await?;
-        let etag = match response {
+        let etag = match response.etag {
             Some(e) => e,
             // TODO: we should only perform a HEAD request here; we don't need actual data.
             None => self.get_item(&href).await?.1.to_string(),
@@ -318,16 +325,15 @@ where
 
     async fn update_item(&self, href: &str, etag: &Etag, item: &Item) -> Result<Etag> {
         // TODO: check that href is a sub-path of collection.href?
-        let raw_etag = self
+        let response = self
             .client
-            .update_resource(
-                href,
-                item.as_str().as_bytes().to_vec(),
-                etag.as_str(),
+            .request(PutResource::new(href).update(
+                item.as_str(),
                 mime_types::CALENDAR,
-            )
+                etag.as_str(),
+            ))
             .await?;
-        if let Some(etag) = raw_etag {
+        if let Some(etag) = response.etag {
             return Ok(Etag::from(etag));
         }
         let (new_item, etag) = self.get_item(href).await?;
@@ -342,7 +348,7 @@ where
     /// Only `DisplayName` and `Colour` are implemented.
     async fn set_property(&self, href: &str, prop: Property, value: &str) -> Result<()> {
         self.client
-            .set_property(href, prop.dav_propname(), Some(value))
+            .request(SetProperty::new(href, prop.dav_propname(), Some(value)))
             .await
             .map(|_| ())
             .map_err(Error::from)
@@ -353,7 +359,7 @@ where
     /// Only `DisplayName` and `Colour` are implemented.
     async fn unset_property(&self, href: &str, prop: Property) -> Result<()> {
         self.client
-            .set_property(href, prop.dav_propname(), None)
+            .request(SetProperty::new(href, prop.dav_propname(), None))
             .await
             .map(|_| ())
             .map_err(Error::from)
@@ -371,14 +377,17 @@ where
     /// Only `DisplayName` and `Colour` are implemented.
     async fn get_property(&self, href: &str, prop: Property) -> Result<Option<String>> {
         self.client
-            .get_property(href, prop.dav_propname())
+            .request(GetProperty::new(href, prop.dav_propname()))
             .await
+            .map(|r| r.value)
             .map_err(Error::from)
     }
 
     async fn delete_item(&self, href: &str, etag: &Etag) -> Result<()> {
         // TODO: check that href is a sub-path of this storage?
-        self.client.delete(href, Some(etag.as_str())).await?;
+        self.client
+            .request(Delete::new(href).with_etag(etag.as_str()))
+            .await?;
 
         Ok(())
     }
@@ -405,8 +414,9 @@ where
             .collect::<Vec<_>>();
         let result = self
             .client
-            .get_properties(collection_href, &prop_names)
+            .request(GetProperties::new(collection_href, &prop_names))
             .await?
+            .values
             .into_iter()
             .zip(CalendarProperty::known_properties())
             .filter_map(|((_, v), p)| {
