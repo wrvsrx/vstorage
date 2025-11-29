@@ -4,7 +4,7 @@ check:
 	cargo fmt --check
 	cargo clippy --all-targets --all
 	cargo test --workspace  # includes examples and doctests
-	cargo doc  # fails on broken links
+	cargo doc --no-deps  # fails on broken links
 	cargo-deny check
 
 	# test without optional JMAP feature
