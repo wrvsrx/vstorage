@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 #![deny(clippy::pedantic)]
 #![deny(clippy::unwrap_used)]
+#![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 #![allow(clippy::module_name_repetitions)]
 #![forbid(unsafe_code)]
 #![forbid(clippy::print_stdout)]

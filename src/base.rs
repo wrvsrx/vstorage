@@ -419,9 +419,9 @@ impl FromStr for ItemHash {
         }
 
         let mut bytes = [0u8; 32];
-        for (i, chunk) in value.as_bytes().chunks(2).enumerate() {
+        for (byte, chunk) in bytes.iter_mut().zip(value.as_bytes().chunks(2)) {
             let hex = std::str::from_utf8(chunk).map_err(|_| ItemHashError::InvalidCharacter)?;
-            bytes[i] = u8::from_str_radix(hex, 16).map_err(|_| ItemHashError::InvalidCharacter)?;
+            *byte = u8::from_str_radix(hex, 16).map_err(|_| ItemHashError::InvalidCharacter)?;
         }
 
         Ok(ItemHash(Arc::new(bytes)))

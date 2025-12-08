@@ -267,10 +267,10 @@ where
 
     async fn get_many_items(&self, hrefs: &[&str]) -> Result<Vec<FetchedItem>> {
         // TODO: use generics for CalDavClient+CardDavClient and make this method generic too.
-        if hrefs.is_empty() {
+        let Some(first_href) = hrefs.first() else {
             return Ok(Vec::new());
-        }
-        let collection_href = collection_href_for_item(hrefs[0])?;
+        };
+        let collection_href = collection_href_for_item(first_href)?;
         self.client
             .request(GetCalendarResources::new(collection_href).with_hrefs(hrefs.iter().copied()))
             .await

@@ -88,8 +88,11 @@ pub(crate) fn collection_id_for_href(
 
 pub(crate) fn parse_list_items(response: Vec<ListedResource>) -> Result<Vec<ItemVersion>> {
     // TODO: should actually check that href's path matches the requested path.
-    if response.len() == 1 && response[0].status == Some(StatusCode::NOT_FOUND) {
-        return Err(ErrorKind::DoesNotExist.into());
+    match response.as_slice() {
+        [one] if one.status == Some(StatusCode::NOT_FOUND) => {
+            return Err(ErrorKind::DoesNotExist.into());
+        }
+        _ => {}
     }
 
     response
