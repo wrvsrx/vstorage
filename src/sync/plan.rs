@@ -712,8 +712,147 @@ fn plan_only_a_exists(
     }
 }
 
+/// Handle case where both items have changed (or are new).
+#[allow(clippy::too_many_arguments)]
+fn plan_both_changed(
+    a: &ItemForPlanning,
+    b: &ItemForPlanning,
+    data_a: &Item,
+    data_b: &Item,
+    previous: Option<StatusForItemWithUid>,
+    mapping: &Arc<ResolvedMapping>,
+    mapping_uid_source: MappingUidSource,
+    on_complete: Option<DeletionCompletionHandle>,
+) -> Option<ItemOp> {
+    match previous {
+        None => {
+            if a.state.hash == b.state.hash {
+                Some(ItemOp::StatusOnly(StatusOnly {
+                    action: StatusAction::Insert {
+                        uid: a.state.uid.clone(),
+                        hash: a.state.hash.clone(),
+                        versions: StatusVersions {
+                            a: a.to_item_ver(),
+                            b: b.to_item_ver(),
+                        },
+                    },
+                    mapping_uid: mapping_uid_source.clone(),
+                    on_complete,
+                }))
+            } else {
+                Some(ItemOp::Conflict {
+                    info: ConflictInfo {
+                        a: item_with_data(a, data_a),
+                        b: item_with_data(b, data_b),
+                        old: None,
+                        collection_a: mapping.a().href().clone(),
+                        collection_b: mapping.b().href().clone(),
+                    },
+                    mapping: mapping.clone(),
+                    mapping_uid: mapping_uid_source,
+                    deletion_completion: on_complete,
+                })
+            }
+        }
+        Some(prev) => {
+            let a_changed = a.state.hash != prev.status.hash;
+            let b_changed = b.state.hash != prev.status.hash;
+
+            if a.state.hash == b.state.hash {
+                if a.state.hash != prev.status.hash || *a != prev.status.a || *b != prev.status.b {
+                    Some(ItemOp::StatusOnly(StatusOnly {
+                        action: StatusAction::Update {
+                            hash: a.state.hash.clone(),
+                            old: StatusVersions {
+                                a: prev.status.a,
+                                b: prev.status.b,
+                            },
+                            new: StatusVersions {
+                                a: a.to_item_ver(),
+                                b: b.to_item_ver(),
+                            },
+                        },
+                        mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
+                        on_complete,
+                    }))
+                } else {
+                    None
+                }
+            } else if !a_changed {
+                Some(ItemOp::UpdateA(UpdateA {
+                    source_b: item_with_data(b, data_b),
+                    target_a: a.to_item_ver(),
+                    old: Some(StatusVersions {
+                        a: prev.status.a,
+                        b: prev.status.b,
+                    }),
+                    mapping_uid: prev.mapping_uid,
+                    on_complete,
+                }))
+            } else if !b_changed {
+                Some(ItemOp::UpdateB(UpdateB {
+                    source_a: item_with_data(a, data_a),
+                    target_b: b.to_item_ver(),
+                    old: Some(StatusVersions {
+                        a: prev.status.a,
+                        b: prev.status.b,
+                    }),
+                    mapping_uid: prev.mapping_uid,
+                    on_complete,
+                }))
+            } else {
+                Some(ItemOp::Conflict {
+                    info: ConflictInfo {
+                        a: item_with_data(a, data_a),
+                        b: item_with_data(b, data_b),
+                        old: Some(StatusVersions {
+                            a: prev.status.a,
+                            b: prev.status.b,
+                        }),
+                        collection_a: mapping.a().href().clone(),
+                        collection_b: mapping.b().href().clone(),
+                    },
+                    mapping: Arc::clone(mapping),
+                    mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
+                    deletion_completion: on_complete,
+                })
+            }
+        }
+    }
+}
+
+/// Handle case where both items are unchanged from previous sync.
+fn plan_both_unchanged(
+    a: &ItemForPlanning,
+    b: &ItemForPlanning,
+    mapping_uid: MappingUid,
+    previous_a: &ItemVersion,
+    previous_b: &ItemVersion,
+    on_complete: Option<DeletionCompletionHandle>,
+) -> Option<ItemOp> {
+    // Both unchanged from status. Check if href/etag drifted.
+    if *a != *previous_a || *b != *previous_b {
+        Some(ItemOp::StatusOnly(StatusOnly {
+            action: StatusAction::Update {
+                hash: a.state.hash.clone(),
+                old: StatusVersions {
+                    a: previous_a.clone(),
+                    b: previous_b.clone(),
+                },
+                new: StatusVersions {
+                    a: a.to_item_ver(),
+                    b: b.to_item_ver(),
+                },
+            },
+            mapping_uid: MappingUidSource::Immediate(mapping_uid),
+            on_complete,
+        }))
+    } else {
+        None
+    }
+}
+
 /// Handle case where item exists on both sides.
-#[allow(clippy::too_many_lines)]
 fn plan_both_exist(
     a: &ItemForPlanning,
     b: &ItemForPlanning,
@@ -723,104 +862,16 @@ fn plan_both_exist(
     on_complete: Option<DeletionCompletionHandle>,
 ) -> Option<ItemOp> {
     match (&a.data, &b.data) {
-        (ItemDataSource::Changed(data_a), ItemDataSource::Changed(data_b)) => match previous {
-            None => {
-                if a.state.hash == b.state.hash {
-                    Some(ItemOp::StatusOnly(StatusOnly {
-                        action: StatusAction::Insert {
-                            uid: a.state.uid.clone(),
-                            hash: a.state.hash.clone(),
-                            versions: StatusVersions {
-                                a: a.to_item_ver(),
-                                b: b.to_item_ver(),
-                            },
-                        },
-                        mapping_uid: mapping_uid_source.clone(),
-                        on_complete,
-                    }))
-                } else {
-                    Some(ItemOp::Conflict {
-                        info: ConflictInfo {
-                            a: item_with_data(a, data_a),
-                            b: item_with_data(b, data_b),
-                            old: None,
-                            collection_a: mapping.a().href().clone(),
-                            collection_b: mapping.b().href().clone(),
-                        },
-                        mapping: mapping.clone(),
-                        mapping_uid: mapping_uid_source,
-                        deletion_completion: on_complete,
-                    })
-                }
-            }
-            Some(prev) => {
-                let a_changed = a.state.hash != prev.status.hash;
-                let b_changed = b.state.hash != prev.status.hash;
-
-                if a.state.hash == b.state.hash {
-                    if a.state.hash != prev.status.hash
-                        || *a != prev.status.a
-                        || *b != prev.status.b
-                    {
-                        Some(ItemOp::StatusOnly(StatusOnly {
-                            action: StatusAction::Update {
-                                hash: a.state.hash.clone(),
-                                old: StatusVersions {
-                                    a: prev.status.a,
-                                    b: prev.status.b,
-                                },
-                                new: StatusVersions {
-                                    a: a.to_item_ver(),
-                                    b: b.to_item_ver(),
-                                },
-                            },
-                            mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
-                            on_complete,
-                        }))
-                    } else {
-                        None
-                    }
-                } else if !a_changed {
-                    Some(ItemOp::UpdateA(UpdateA {
-                        source_b: item_with_data(b, data_b),
-                        target_a: a.to_item_ver(),
-                        old: Some(StatusVersions {
-                            a: prev.status.a,
-                            b: prev.status.b,
-                        }),
-                        mapping_uid: prev.mapping_uid,
-                        on_complete,
-                    }))
-                } else if !b_changed {
-                    Some(ItemOp::UpdateB(UpdateB {
-                        source_a: item_with_data(a, data_a),
-                        target_b: b.to_item_ver(),
-                        old: Some(StatusVersions {
-                            a: prev.status.a,
-                            b: prev.status.b,
-                        }),
-                        mapping_uid: prev.mapping_uid,
-                        on_complete,
-                    }))
-                } else {
-                    Some(ItemOp::Conflict {
-                        info: ConflictInfo {
-                            a: item_with_data(a, data_a),
-                            b: item_with_data(b, data_b),
-                            old: Some(StatusVersions {
-                                a: prev.status.a,
-                                b: prev.status.b,
-                            }),
-                            collection_a: mapping.a().href().clone(),
-                            collection_b: mapping.b().href().clone(),
-                        },
-                        mapping: Arc::clone(mapping),
-                        mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
-                        deletion_completion: on_complete,
-                    })
-                }
-            }
-        },
+        (ItemDataSource::Changed(data_a), ItemDataSource::Changed(data_b)) => plan_both_changed(
+            a,
+            b,
+            data_a,
+            data_b,
+            previous,
+            mapping,
+            mapping_uid_source,
+            on_complete,
+        ),
         (
             ItemDataSource::Changed(data_a),
             ItemDataSource::Unchanged {
@@ -830,6 +881,7 @@ fn plan_both_exist(
                 previous_b,
             },
         ) => {
+            let mapping_uid = *mapping_uid;
             if a.state.hash == *previous_hash {
                 None
             } else {
@@ -840,7 +892,7 @@ fn plan_both_exist(
                         a: previous_a.clone(),
                         b: previous_b.clone(),
                     }),
-                    mapping_uid: *mapping_uid,
+                    mapping_uid,
                     on_complete,
                 }))
             }
@@ -854,6 +906,7 @@ fn plan_both_exist(
             },
             ItemDataSource::Changed(data_b),
         ) => {
+            let mapping_uid = *mapping_uid;
             if b.state.hash == *previous_hash {
                 None
             } else {
@@ -864,7 +917,7 @@ fn plan_both_exist(
                         a: previous_a.clone(),
                         b: previous_b.clone(),
                     }),
-                    mapping_uid: *mapping_uid,
+                    mapping_uid,
                     on_complete,
                 }))
             }
@@ -877,29 +930,7 @@ fn plan_both_exist(
                 ..
             },
             ItemDataSource::Unchanged { .. },
-        ) => {
-            // Both unchanged.
-            if *a != *previous_a || *b != *previous_b {
-                Some(ItemOp::StatusOnly(StatusOnly {
-                    action: StatusAction::Update {
-                        hash: a.state.hash.clone(),
-                        old: StatusVersions {
-                            a: previous_a.clone(),
-                            b: previous_b.clone(),
-                        },
-                        new: StatusVersions {
-                            a: a.to_item_ver(),
-                            b: b.to_item_ver(),
-                        },
-                    },
-                    mapping_uid: MappingUidSource::Immediate(*mapping_uid),
-                    on_complete,
-                }))
-            } else {
-                // Completely unchanged → no op
-                None
-            }
-        }
+        ) => plan_both_unchanged(a, b, *mapping_uid, previous_a, previous_b, on_complete),
     }
 }
 
