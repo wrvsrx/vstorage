@@ -14,7 +14,7 @@ use super::operation::{ItemOp, PropertyOp, UpdateA, UpdateB};
 use super::plan::ResolvedMapping;
 use super::status::{MappingUid, Side};
 
-pub use super::stream::resolve_conflicts;
+pub use super::plan::resolve_conflicts;
 
 /// Conflict information for items that have diverged.
 #[derive(PartialEq, Debug, Clone)]
