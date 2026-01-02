@@ -7,10 +7,10 @@
 //! This module handles collection mapping resolution and provides types for sync operations.
 
 use futures_util::Stream;
-use futures_util::stream;
 use log::debug;
 use log::warn;
 use std::collections::HashSet;
+use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::Context;
@@ -77,6 +77,15 @@ pub enum PlanError {
     CompletionDropped(#[from] CompletionDroppedError),
 }
 
+// Type alias for readability.
+type NextFuture = Pin<
+    Box<
+        dyn Future<Output = Option<(Result<Operation, PlanError>, PlanStreamState)>>
+            + Send
+            + 'static,
+    >,
+>;
+
 /// Stream generating actions that would synchronise a pair of storages.
 ///
 /// In order to inspect the stream or export it into a human-readable format, collect it into
@@ -89,10 +98,11 @@ pub enum PlanError {
 /// 3. Property operations.
 /// 4. Collection deletions (after items cleared).
 ///
-/// It is safe to run operations concurrently, since operations contain handles to ensure dependant
+/// It is safe to run operations concurrently; operations contain handles to ensure dependant
 /// operations wait for others before running.
 pub struct Plan {
-    pub(super) inner: Pin<Box<dyn Stream<Item = Result<Operation, PlanError>> + Send>>,
+    state: Option<PlanStreamState>,
+    pending: Option<NextFuture>,
 }
 
 impl Plan {
@@ -132,11 +142,10 @@ impl Plan {
             stale_mappings,
         };
 
-        let inner = Box::pin(stream::unfold(state, |state| async move {
-            state.next_operation().await
-        }));
-
-        Ok(Plan { inner })
+        Ok(Plan {
+            state: Some(state),
+            pending: None,
+        })
     }
 }
 
@@ -144,7 +153,32 @@ impl Stream for Plan {
     type Item = Result<Operation, PlanError>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.inner.as_mut().poll_next(cx)
+        let this = self.as_mut().get_mut();
+
+        loop {
+            if let Some(ref mut fut) = this.pending {
+                return match fut.as_mut().poll(cx) {
+                    Poll::Ready(Some((result, new_state))) => {
+                        this.pending = None;
+                        this.state = Some(new_state);
+                        Poll::Ready(Some(result))
+                    }
+                    Poll::Ready(None) => {
+                        this.pending = None;
+                        this.state = None;
+                        Poll::Ready(None)
+                    }
+                    Poll::Pending => Poll::Pending,
+                };
+            }
+
+            if let Some(state) = this.state.take() {
+                this.pending = Some(Box::pin(state.next_operation()));
+                // Next loop polls future.
+            } else {
+                return Poll::Ready(None); // Done.
+            }
+        }
     }
 }
 
