@@ -512,13 +512,10 @@ pub(super) struct StatusForItemWithUid {
 
 /// Data for an item, encoding whether it's changed or unchanged.
 ///
-/// # Convention
-///
 /// If an item has changed or is new, then an instance for it shall be of variant `Changed`.
 ///
-/// Note that the counter reciprocal is not necessarily true; an item may have changed and
-/// converged back to its original form. In this last case, an item shall be unchanged but of
-/// variant `Changed`.
+/// The counter reciprocal is not necessarily true; an item may have changed and converged back to
+/// its original form. In this last case, an item shall be unchanged but of variant `Changed`.
 #[derive(Clone, PartialEq)]
 pub enum ItemDataSource {
     /// Item has full data available (new or changed from previous sync).
@@ -908,7 +905,7 @@ fn plan_both_exist(
 
 /// Generate an item operation based on current state and previous synchronisation status.
 ///
-/// See the convention documented in [`ItemDataSource`]!
+/// See [`ItemDataSource`]!
 pub(super) fn generate_item_operation(
     current_a: Option<&ItemForPlanning>,
     current_b: Option<&ItemForPlanning>,
