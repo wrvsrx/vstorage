@@ -16,7 +16,7 @@ use crate::{
         declare::StoragePair,
         operation::PropertyOp,
         ordering::DeletionBarrier,
-        policy::{SyncPolicy, TwoWaySync},
+        policy::SyncPolicy,
         status::{MappingUid, StatusDatabase},
     },
 };
@@ -61,6 +61,7 @@ pub(crate) async fn load_and_create_property_operations(
     pair: &StoragePair,
     status: Option<&StatusDatabase>,
     deletion_completion: Option<&DeletionBarrier>,
+    policy: &dyn SyncPolicy,
 ) -> Result<Vec<PropertyOp>, PlanError> {
     let (props_a, props_b) = match tokio::try_join!(
         pair.storage_a().list_properties(mapping.a().href()),
@@ -86,8 +87,6 @@ pub(crate) async fn load_and_create_property_operations(
     let Some(mapping_uid) = mapping_uid else {
         return Ok(Vec::new());
     };
-
-    let policy = TwoWaySync;
 
     // Convert to owned collections for easier manipulation
     // FIXME: a lot of pointless work.

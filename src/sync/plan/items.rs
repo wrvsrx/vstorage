@@ -18,7 +18,7 @@ use crate::{
             UpdateB,
         },
         ordering::{DeletionBarrier, DeletionCompletionHandle},
-        policy::{SyncPolicy, TwoWaySync},
+        policy::SyncPolicy,
         status::{ItemPairStatus, ItemState, MappingUid, Side, StatusDatabase, StatusForItem},
     },
 };
@@ -638,6 +638,7 @@ impl crate::sync::policy::TwoWaySync {
 /// Generate an item operation based on current state and previous synchronisation status.
 ///
 /// See [`ItemDataSource`].
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn generate_item_operation(
     current_a: Option<ItemForPlanning>,
     current_b: Option<ItemForPlanning>,
@@ -646,10 +647,9 @@ pub(crate) fn generate_item_operation(
     mapping: &Arc<ResolvedMapping>,
     mapping_uid_source: MappingUidSource,
     on_complete: Option<&DeletionBarrier>,
+    policy: &dyn SyncPolicy,
 ) -> Option<ItemOp> {
+    // TODO: inline this function; it is now trivial.
     let change = detect_item_change(current_a, current_b, previous, uid);
-
-    // TODO: In future, pass policy as parameter for pluggable behavior
-    let policy = TwoWaySync;
     policy.decide_item_action(change, mapping, mapping_uid_source, on_complete)
 }

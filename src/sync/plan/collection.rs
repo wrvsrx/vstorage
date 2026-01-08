@@ -13,6 +13,7 @@ use crate::sync::{
     declare::{OnDelete, OnEmpty, StoragePair},
     operation::{CollectionOp, MappingUidSource, Operation, PropertyOp},
     ordering::{DeletionBarrier, completion_pair},
+    policy::SyncPolicy,
     status::{MappingUid, Side, StatusDatabase},
 };
 
@@ -36,6 +37,8 @@ pub(super) struct CollectionPlanState {
     status_uids: Vec<String>,
     // Mapping for this collection.
     pub(super) mapping: Arc<ResolvedMapping>,
+    // Synchronization policy.
+    policy: Arc<dyn SyncPolicy>,
 }
 
 impl CollectionPlanState {
@@ -279,6 +282,7 @@ pub(super) async fn create_collection_plan(
         items_b,
         status_uids,
         mapping,
+        policy: pair.policy.clone(),
     }))
 }
 
@@ -363,6 +367,7 @@ pub(super) async fn generate_next_collection_operation(
                         &state.mapping,
                         mapping_uid_source.clone(),
                         state.deletion_barrier.as_ref(),
+                        &*state.policy,
                     ) {
                         return Some(Ok(Operation::Item(item_op)));
                     }
@@ -387,6 +392,7 @@ pub(super) async fn generate_next_collection_operation(
                         pair,
                         status,
                         state.deletion_barrier.as_ref(),
+                        &*state.policy,
                     )
                     .await
                     {

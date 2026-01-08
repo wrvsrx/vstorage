@@ -5,7 +5,11 @@
 //! Types for specifying rules for a synchronisation.
 use std::sync::Arc;
 
-use crate::{CollectionId, Href, base::Storage};
+use crate::{
+    CollectionId, Href,
+    base::Storage,
+    sync::policy::{SyncPolicy, TwoWaySync},
+};
 
 /// Collection declared either via its `href` or `collection_id`.
 ///
@@ -91,6 +95,7 @@ pub struct StoragePair {
     pub(super) all_from_b: bool,
     pub(super) on_empty: OnEmpty,
     pub(super) on_delete: OnDelete,
+    pub(super) policy: Arc<dyn SyncPolicy>,
 }
 
 impl StoragePair {
@@ -108,6 +113,7 @@ impl StoragePair {
             all_from_b: false,
             on_empty: OnEmpty::Skip,
             on_delete: OnDelete::Sync,
+            policy: Arc::new(TwoWaySync),
         }
     }
 
@@ -162,6 +168,15 @@ impl StoragePair {
     #[must_use]
     pub fn on_delete(mut self, action: OnDelete) -> Self {
         self.on_delete = action;
+        self
+    }
+
+    /// Set the synchronization policy.
+    ///
+    /// By default, [`TwoWaySync`] is used.
+    #[must_use]
+    pub fn with_policy(mut self, policy: Arc<dyn SyncPolicy>) -> Self {
+        self.policy = policy;
         self
     }
 }
