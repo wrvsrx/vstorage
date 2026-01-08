@@ -13,13 +13,14 @@ use crate::sync::{
     declare::{OnDelete, OnEmpty, StoragePair},
     operation::{CollectionOp, MappingUidSource, Operation, PropertyOp},
     ordering::{DeletionBarrier, completion_pair},
+    plan::items::detect_item_change,
     policy::SyncPolicy,
     status::{MappingUid, Side, StatusDatabase},
 };
 
 use super::{
     PlanError, ResolvedMapping,
-    items::{ItemForPlanning, StatusForItemWithUid, generate_item_operation, items_for_collection},
+    items::{ItemForPlanning, StatusForItemWithUid, items_for_collection},
     property::load_and_create_property_operations,
 };
 
@@ -359,16 +360,15 @@ pub(super) async fn generate_next_collection_operation(
                         _ => None,
                     };
 
-                    if let Some(item_op) = generate_item_operation(
-                        item_a,
-                        item_b,
-                        previous,
-                        uid,
-                        &state.mapping,
-                        mapping_uid_source.clone(),
-                        state.deletion_barrier.as_ref(),
-                        &*state.policy,
-                    ) {
+                    let change = detect_item_change(item_a, item_b, previous, uid);
+                    if let Some(item_op) = {
+                        state.policy.decide_item_action(
+                            change,
+                            &state.mapping,
+                            mapping_uid_source.clone(),
+                            state.deletion_barrier.as_ref(),
+                        )
+                    } {
                         return Some(Ok(Operation::Item(item_op)));
                     }
                     // No operation for this UID, continue to next
