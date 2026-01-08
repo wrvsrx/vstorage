@@ -6,8 +6,9 @@
 //!
 //! Collection mapping resolution and types for sync operations.
 
+pub(crate) mod changes;
 mod collection;
-mod items;
+pub(crate) mod items;
 mod mapping;
 mod property;
 mod stream;
@@ -32,9 +33,6 @@ use super::declare::StoragePair;
 pub use items::{ItemDataSource, ItemForPlanning, ItemWithData, StatusAction, StatusVersions};
 pub use mapping::{ResolvedCollection, ResolvedMapping};
 pub use stream::resolve_conflicts;
-
-// Internal re-exports.
-pub(super) use items::StatusForItemWithUid;
 
 /// Error that occurs when planning synchronisation operations.
 #[derive(thiserror::Error, Debug)]

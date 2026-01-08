@@ -17,8 +17,8 @@ use crate::sync::{
 };
 
 use super::{
-    PlanError, ResolvedMapping, StatusForItemWithUid,
-    items::{ItemForPlanning, generate_item_operation, items_for_collection},
+    PlanError, ResolvedMapping,
+    items::{ItemForPlanning, StatusForItemWithUid, generate_item_operation, items_for_collection},
     property::load_and_create_property_operations,
 };
 
@@ -332,8 +332,16 @@ pub(super) async fn generate_next_collection_operation(
                 }
 
                 if let Some(uid) = all_uids.as_mut().and_then(std::iter::Iterator::next) {
-                    let item_a = state.items_a.iter().find(|i| i.state.uid == uid);
-                    let item_b = state.items_b.iter().find(|i| i.state.uid == uid);
+                    let item_a = state
+                        .items_a
+                        .iter()
+                        .position(|i| i.state.uid == uid)
+                        .map(|pos| state.items_a.swap_remove(pos));
+                    let item_b = state
+                        .items_b
+                        .iter()
+                        .position(|i| i.state.uid == uid)
+                        .map(|pos| state.items_b.swap_remove(pos));
 
                     let previous = match (status, mapping_uid_source.immediate()) {
                         (Some(s), Some(m)) => match s.get_item_hash_by_uid(m, &uid) {
@@ -351,7 +359,7 @@ pub(super) async fn generate_next_collection_operation(
                         item_a,
                         item_b,
                         previous,
-                        &uid,
+                        uid,
                         &state.mapping,
                         mapping_uid_source.clone(),
                         state.deletion_barrier.as_ref(),

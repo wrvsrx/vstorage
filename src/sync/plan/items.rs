@@ -18,11 +18,12 @@ use crate::{
             UpdateB,
         },
         ordering::{DeletionBarrier, DeletionCompletionHandle},
+        policy::{SyncPolicy, TwoWaySync},
         status::{ItemPairStatus, ItemState, MappingUid, Side, StatusDatabase, StatusForItem},
     },
 };
 
-use super::{PlanError, mapping::ResolvedMapping};
+use super::{PlanError, changes::ItemChange, mapping::ResolvedMapping};
 
 /// Item state with data present.
 #[derive(PartialEq, Clone)]
@@ -101,7 +102,7 @@ impl std::fmt::Display for StatusAction {
 }
 
 /// Status of a previously synchronised item with its mapping UID.
-pub(crate) struct StatusForItemWithUid {
+pub struct StatusForItemWithUid {
     pub status: StatusForItem,
     pub mapping_uid: MappingUid,
 }
@@ -262,8 +263,42 @@ fn item_with_data(item: &ItemForPlanning, data: &Item) -> ItemWithData {
     }
 }
 
+/// Detect the state change for an item.
+///
+/// Pure state comparison without making decisions about what operations to perform. It returns an
+/// [`ItemChange`](super::changes::ItemChange) that describes what has changed.
+pub(crate) fn detect_item_change(
+    current_a: Option<ItemForPlanning>,
+    current_b: Option<ItemForPlanning>,
+    previous: Option<StatusForItemWithUid>,
+    uid: String,
+) -> super::changes::ItemChange {
+    match (current_a, current_b, previous) {
+        (None, None, Some(prev)) => ItemChange::OnNeither {
+            uid,
+            previous: prev,
+        },
+        (None, Some(current), prev) => ItemChange::OnlyB {
+            current,
+            previous: prev,
+        },
+        (Some(current), None, prev) => ItemChange::OnlyA {
+            current,
+            previous: prev,
+        },
+        (Some(a), Some(b), prev) => ItemChange::OnBoth {
+            a,
+            b,
+            previous: prev,
+        },
+        (None, None, None) => {
+            unreachable!("no change when item doesn't exist anywhere")
+        }
+    }
+}
+
 /// Handle case where item exists on neither side.
-fn plan_neither_exists(
+pub(crate) fn plan_neither_exists(
     previous: Option<StatusForItemWithUid>,
     uid: &str,
     on_complete: Option<DeletionCompletionHandle>,
@@ -284,7 +319,7 @@ fn plan_neither_exists(
 }
 
 /// Handle case where item exists only on side B.
-fn plan_only_b_exists(
+pub(crate) fn plan_only_b_exists(
     b: &ItemForPlanning,
     previous: Option<StatusForItemWithUid>,
     mapping: &ResolvedMapping,
@@ -328,7 +363,7 @@ fn plan_only_b_exists(
 }
 
 /// Handle case where item exists only on side A.
-fn plan_only_a_exists(
+pub(crate) fn plan_only_a_exists(
     a: &ItemForPlanning,
     previous: Option<StatusForItemWithUid>,
     mapping: &ResolvedMapping,
@@ -512,7 +547,7 @@ fn plan_both_unchanged(
 }
 
 /// Handle case where item exists on both sides.
-fn plan_both_exist(
+pub(crate) fn plan_both_exist(
     a: &ItemForPlanning,
     b: &ItemForPlanning,
     previous: Option<StatusForItemWithUid>,
@@ -597,36 +632,17 @@ fn plan_both_exist(
 ///
 /// See [`ItemDataSource`].
 pub(crate) fn generate_item_operation(
-    current_a: Option<&ItemForPlanning>,
-    current_b: Option<&ItemForPlanning>,
+    current_a: Option<ItemForPlanning>,
+    current_b: Option<ItemForPlanning>,
     previous: Option<StatusForItemWithUid>,
-    uid: &str,
+    uid: String,
     mapping: &Arc<ResolvedMapping>,
     mapping_uid_source: MappingUidSource,
     on_complete: Option<&DeletionBarrier>,
 ) -> Option<ItemOp> {
-    let on_complete = on_complete.map(DeletionBarrier::completion_handle);
+    let change = detect_item_change(current_a, current_b, previous, uid);
 
-    // Use data presence to determine the operation
-    // Invariant: data.is_some() means new or changed, data.is_none() means unchanged
-    match (current_a, current_b) {
-        (None, None) => Some(plan_neither_exists(previous, uid, on_complete)),
-        (None, Some(b)) => Some(plan_only_b_exists(
-            b,
-            previous,
-            mapping,
-            mapping_uid_source,
-            on_complete,
-        )),
-        (Some(a), None) => Some(plan_only_a_exists(
-            a,
-            previous,
-            mapping,
-            mapping_uid_source,
-            on_complete,
-        )),
-        (Some(a), Some(b)) => {
-            plan_both_exist(a, b, previous, mapping, mapping_uid_source, on_complete)
-        }
-    }
+    // TODO: In future, pass policy as parameter for pluggable behavior
+    let policy = TwoWaySync;
+    policy.decide_item_action(change, mapping, mapping_uid_source, on_complete)
 }

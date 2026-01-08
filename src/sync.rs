@@ -31,6 +31,7 @@ pub mod execute;
 pub mod operation;
 pub mod ordering;
 pub mod plan;
+pub mod policy;
 pub mod status;
 
 pub use error::SyncError;

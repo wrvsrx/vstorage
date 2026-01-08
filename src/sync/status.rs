@@ -114,11 +114,11 @@ impl From<ItemState> for ItemVersion {
 }
 
 /// The status for an item as retrieved from a [`StatusDatabase`].
-pub(super) struct StatusForItem {
-    pub(super) uid: String,
-    pub(super) hash: ItemHash,
-    pub(super) a: ItemVersion,
-    pub(super) b: ItemVersion,
+pub struct StatusForItem {
+    pub uid: String,
+    pub hash: ItemHash,
+    pub a: ItemVersion,
+    pub b: ItemVersion,
 }
 
 /// Status for an item on both sides.

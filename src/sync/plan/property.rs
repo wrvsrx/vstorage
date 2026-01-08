@@ -4,7 +4,10 @@
 
 //! Property operation planning.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use crate::{
     ErrorKind,
@@ -13,14 +16,45 @@ use crate::{
         declare::StoragePair,
         operation::PropertyOp,
         ordering::DeletionBarrier,
-        status::{MappingUid, Side, StatusDatabase},
+        policy::{SyncPolicy, TwoWaySync},
+        status::{MappingUid, StatusDatabase},
     },
 };
 
-use super::{PlanError, mapping::ResolvedMapping};
+use super::{PlanError, changes::PropertyChange, mapping::ResolvedMapping};
 
-/// Load properties and directly create property operations.
-#[allow(clippy::too_many_lines)]
+/// Detect the state change for a property.
+///
+/// Pure state comparison without making decisions about what operations to perform.
+pub(crate) fn detect_property_change(
+    property: Property,
+    value_a: Option<String>,
+    value_b: Option<String>,
+    previous: Option<String>,
+) -> Option<PropertyChange> {
+    match (value_a, value_b, previous) {
+        (None, None, None) => None,
+        (None, None, Some(_)) => Some(PropertyChange::OnNeither { property }),
+        (None, Some(value_b), previous) => Some(PropertyChange::OnlyB {
+            property,
+            value_b,
+            previous,
+        }),
+        (Some(value_a), None, previous) => Some(PropertyChange::OnlyA {
+            property,
+            value_a,
+            previous,
+        }),
+        (Some(value_a), Some(value_b), previous) => Some(PropertyChange::OnBoth {
+            property,
+            value_a,
+            value_b,
+            previous,
+        }),
+    }
+}
+
+/// Load properties and create property operations using policy-based approach.
 pub(crate) async fn load_and_create_property_operations(
     mapping: &Arc<ResolvedMapping>,
     mapping_uid: Option<MappingUid>,
@@ -48,131 +82,40 @@ pub(crate) async fn load_and_create_property_operations(
         _ => Vec::with_capacity(0),
     };
 
-    let all_props: HashSet<Property> = props_a
-        .iter()
-        .chain(props_b.iter())
-        .map(|p| p.property)
-        .collect();
-
-    // Properties require a mapping_uid. For new collections (CreateInBoth, SaveToStatus),
-    // we don't have one yet, so we skip properties until the collection is created.
+    // FIXME: properties require mapping_uid. Should require MappingUidSource.
     let Some(mapping_uid) = mapping_uid else {
         return Ok(Vec::new());
     };
-    let deletion_completion_handle = deletion_completion.map(DeletionBarrier::completion_handle);
 
-    let mut operations = Vec::new();
-    for property in all_props {
-        let a = props_a.iter().find(|p| p.property == property);
-        let b = props_b.iter().find(|p| p.property == property);
-        let state_prop = props_status.iter().find(|p| p.property == property.name());
+    let policy = TwoWaySync;
 
-        let operation = match (a, b, state_prop) {
-            (None, None, None) => None,
-            (None, None, Some(_)) => Some(PropertyOp::ClearStatus {
-                property,
-                mapping: mapping.clone(),
-                mapping_uid,
-                deletion_completion: deletion_completion_handle.clone(),
-            }),
-            (None, Some(b), None) => Some(PropertyOp::Write {
-                property,
-                value: b.value.clone(),
-                side: Side::A,
-                mapping: mapping.clone(),
-                mapping_uid,
-                deletion_completion: deletion_completion_handle.clone(),
-            }),
-            (None, Some(_), Some(_)) => Some(PropertyOp::Delete {
-                property,
-                side: Side::B,
-                mapping: mapping.clone(),
-                mapping_uid,
-                deletion_completion: deletion_completion_handle.clone(),
-            }),
-            (Some(a), None, None) => Some(PropertyOp::Write {
-                property,
-                value: a.value.clone(),
-                side: Side::B,
-                mapping: mapping.clone(),
-                mapping_uid,
-                deletion_completion: deletion_completion_handle.clone(),
-            }),
-            (Some(_), None, Some(_)) => Some(PropertyOp::Delete {
-                property,
-                side: Side::A,
-                mapping: mapping.clone(),
-                mapping_uid,
-                deletion_completion: deletion_completion_handle.clone(),
-            }),
-            (Some(a), Some(b), None) => {
-                if a.value == b.value {
-                    Some(PropertyOp::UpdateStatus {
-                        property,
-                        value: a.value.clone(),
-                        mapping: mapping.clone(),
-                        mapping_uid,
-                        deletion_completion: deletion_completion_handle.clone(),
-                    })
-                } else {
-                    Some(PropertyOp::PropertyConflict {
-                        property,
-                        value_a: a.value.clone(),
-                        value_b: b.value.clone(),
-                        mapping: mapping.clone(),
-                        mapping_uid,
-                        deletion_completion: deletion_completion_handle.clone(),
-                    })
-                }
-            }
-            (Some(a), Some(b), Some(s)) => {
-                if a.value == b.value {
-                    if s.value == a.value {
-                        None
-                    } else {
-                        Some(PropertyOp::UpdateStatus {
-                            property,
-                            value: a.value.clone(),
-                            mapping: mapping.clone(),
-                            mapping_uid,
-                            deletion_completion: deletion_completion_handle.clone(),
-                        })
-                    }
-                } else if a.value == s.value {
-                    Some(PropertyOp::Write {
-                        property,
-                        value: b.value.clone(),
-                        side: Side::A,
-                        mapping: mapping.clone(),
-                        mapping_uid,
-                        deletion_completion: deletion_completion_handle.clone(),
-                    })
-                } else if b.value == s.value {
-                    Some(PropertyOp::Write {
-                        property,
-                        value: a.value.clone(),
-                        side: Side::B,
-                        mapping: mapping.clone(),
-                        mapping_uid,
-                        deletion_completion: deletion_completion_handle.clone(),
-                    })
-                } else {
-                    Some(PropertyOp::PropertyConflict {
-                        property,
-                        value_a: a.value.clone(),
-                        value_b: b.value.clone(),
-                        mapping: mapping.clone(),
-                        mapping_uid,
-                        deletion_completion: deletion_completion_handle.clone(),
-                    })
-                }
-            }
-        };
+    // Convert to owned collections for easier manipulation
+    // FIXME: a lot of pointless work.
+    let mut values_a: HashMap<Property, String> =
+        props_a.into_iter().map(|p| (p.property, p.value)).collect();
+    let mut values_b: HashMap<Property, String> =
+        props_b.into_iter().map(|p| (p.property, p.value)).collect();
+    let mut previous_values: HashMap<String, String> = props_status
+        .into_iter()
+        .map(|p| (p.property, p.value))
+        .collect();
 
-        if let Some(op) = operation {
-            operations.push(op);
-        }
-    }
+    // Collect all unique properties
+    let all_props: HashSet<Property> = values_a.keys().chain(values_b.keys()).copied().collect();
+
+    let operations: Vec<PropertyOp> = all_props
+        .into_iter()
+        .filter_map(|property| {
+            let from_a = values_a.remove(&property);
+            let from_b = values_b.remove(&property);
+            let from_status = previous_values.remove(property.name());
+
+            detect_property_change(property, from_a, from_b, from_status)
+        })
+        .filter_map(|change| {
+            policy.decide_property_action(change, mapping, mapping_uid, deletion_completion)
+        })
+        .collect();
 
     Ok(operations)
 }
