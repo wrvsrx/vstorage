@@ -33,6 +33,41 @@ pub struct ItemWithData {
     pub data: Item,
 }
 
+/// Item with optional data (may need fetching).
+#[derive(Clone, PartialEq, Debug)]
+pub struct ItemSource {
+    /// Metadata and state for this item.
+    pub state: ItemState,
+    /// Data for this version of the item, if available.
+    pub data: Option<Item>,
+}
+
+impl From<ItemWithData> for ItemSource {
+    fn from(item: ItemWithData) -> Self {
+        ItemSource {
+            state: item.state,
+            data: Some(item.data),
+        }
+    }
+}
+
+impl ItemSource {
+    /// Create `ItemSource` with data.
+    #[must_use]
+    pub fn new(item: &ItemForPlanning, data: &Item) -> Self {
+        ItemSource {
+            state: item.state.clone(),
+            data: Some(data.clone()),
+        }
+    }
+
+    /// Convert to `ItemVersion` for the item state.
+    #[must_use]
+    pub fn to_item_ver(&self) -> ItemVersion {
+        self.state.to_item_ver()
+    }
+}
+
 impl std::fmt::Debug for ItemWithData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ItemWithData")
@@ -329,7 +364,7 @@ impl crate::sync::policy::TwoWaySync {
         match &b.data {
             ItemDataSource::Changed(data_b) => match previous {
                 None => ItemOp::CreateInA(CreateInA {
-                    source_b: item_with_data(b, data_b),
+                    source_b: ItemSource::new(b, data_b),
                     collection_a: mapping.a().href().clone(),
                     mapping_uid: mapping_uid_source,
                     on_complete,
@@ -339,13 +374,13 @@ impl crate::sync::policy::TwoWaySync {
                         ItemOp::DeleteB(DeleteB {
                             target_b: b.to_item_ver(),
                             uid: b.state.uid.clone(),
-                            mapping_uid: prev.mapping_uid,
+                            mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
                             on_complete,
                         })
                     } else {
                         warn!("Item deleted in A but changed in B: {}.", b.state.uid);
                         ItemOp::CreateInA(CreateInA {
-                            source_b: item_with_data(b, data_b),
+                            source_b: ItemSource::new(b, data_b),
                             collection_a: mapping.a().href().clone(),
                             mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
                             on_complete,
@@ -356,7 +391,7 @@ impl crate::sync::policy::TwoWaySync {
             ItemDataSource::Unchanged { mapping_uid, .. } => ItemOp::DeleteB(DeleteB {
                 target_b: b.to_item_ver(),
                 uid: b.state.uid.clone(),
-                mapping_uid: *mapping_uid,
+                mapping_uid: MappingUidSource::Immediate(*mapping_uid),
                 on_complete,
             }),
         }
@@ -373,7 +408,7 @@ impl crate::sync::policy::TwoWaySync {
         match &a.data {
             ItemDataSource::Changed(data_a) => match previous {
                 None => ItemOp::CreateInB(CreateInB {
-                    source_a: item_with_data(a, data_a),
+                    source_a: ItemSource::new(a, data_a),
                     collection_b: mapping.b().href().clone(),
                     mapping_uid: mapping_uid_source,
                     on_complete,
@@ -383,13 +418,13 @@ impl crate::sync::policy::TwoWaySync {
                         ItemOp::DeleteA(DeleteA {
                             target_a: a.to_item_ver(),
                             uid: a.state.uid.clone(),
-                            mapping_uid: prev.mapping_uid,
+                            mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
                             on_complete,
                         })
                     } else {
                         warn!("Item deleted in B but changed in A: {}.", a.state.uid);
                         ItemOp::CreateInB(CreateInB {
-                            source_a: item_with_data(a, data_a),
+                            source_a: ItemSource::new(a, data_a),
                             collection_b: mapping.b().href().clone(),
                             mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
                             on_complete,
@@ -400,7 +435,7 @@ impl crate::sync::policy::TwoWaySync {
             ItemDataSource::Unchanged { mapping_uid, .. } => ItemOp::DeleteA(DeleteA {
                 target_a: a.to_item_ver(),
                 uid: a.state.uid.clone(),
-                mapping_uid: *mapping_uid,
+                mapping_uid: MappingUidSource::Immediate(*mapping_uid),
                 on_complete,
             }),
         }
@@ -477,24 +512,24 @@ impl crate::sync::policy::TwoWaySync {
                     }
                 } else if !a_changed {
                     Some(ItemOp::UpdateA(UpdateA {
-                        source_b: item_with_data(b, data_b),
+                        source_b: ItemSource::new(b, data_b),
                         target_a: a.to_item_ver(),
                         old: Some(StatusVersions {
                             a: prev.status.a,
                             b: prev.status.b,
                         }),
-                        mapping_uid: prev.mapping_uid,
+                        mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
                         on_complete,
                     }))
                 } else if !b_changed {
                     Some(ItemOp::UpdateB(UpdateB {
-                        source_a: item_with_data(a, data_a),
+                        source_a: ItemSource::new(a, data_a),
                         target_b: b.to_item_ver(),
                         old: Some(StatusVersions {
                             a: prev.status.a,
                             b: prev.status.b,
                         }),
-                        mapping_uid: prev.mapping_uid,
+                        mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
                         on_complete,
                     }))
                 } else {
@@ -585,13 +620,13 @@ impl crate::sync::policy::TwoWaySync {
                     None
                 } else {
                     Some(ItemOp::UpdateB(UpdateB {
-                        source_a: item_with_data(a, data_a),
+                        source_a: ItemSource::new(a, data_a),
                         target_b: b.to_item_ver(),
                         old: Some(StatusVersions {
                             a: previous_a.clone(),
                             b: previous_b.clone(),
                         }),
-                        mapping_uid,
+                        mapping_uid: MappingUidSource::Immediate(mapping_uid),
                         on_complete,
                     }))
                 }
@@ -610,13 +645,13 @@ impl crate::sync::policy::TwoWaySync {
                     None
                 } else {
                     Some(ItemOp::UpdateA(UpdateA {
-                        source_b: item_with_data(b, data_b),
+                        source_b: ItemSource::new(b, data_b),
                         target_a: a.to_item_ver(),
                         old: Some(StatusVersions {
                             a: previous_a.clone(),
                             b: previous_b.clone(),
                         }),
-                        mapping_uid,
+                        mapping_uid: MappingUidSource::Immediate(mapping_uid),
                         on_complete,
                     }))
                 }

@@ -10,7 +10,7 @@ use crate::Href;
 use crate::base::Property;
 use crate::sync::plan::{ItemWithData, StatusVersions};
 
-use super::operation::{ItemOp, PropertyOp, UpdateA, UpdateB};
+use super::operation::{ItemOp, MappingUidSource, PropertyOp, UpdateA, UpdateB};
 use super::plan::ResolvedMapping;
 use super::status::{MappingUid, Side};
 
@@ -57,10 +57,10 @@ pub struct KeepAResolver;
 impl ConflictResolver for KeepAResolver {
     fn resolve_item(&self, conflict: ConflictInfo, mapping_uid: MappingUid) -> ItemOp {
         ItemOp::UpdateB(UpdateB {
-            source_a: conflict.a,
+            source_a: conflict.a.into(),
             target_b: conflict.b.into(),
             old: conflict.old,
-            mapping_uid,
+            mapping_uid: MappingUidSource::Immediate(mapping_uid),
             on_complete: None,
         })
     }
@@ -78,7 +78,7 @@ impl ConflictResolver for KeepAResolver {
             value: value_a,
             side: Side::B,
             mapping,
-            mapping_uid,
+            mapping_uid: MappingUidSource::Immediate(mapping_uid),
             deletion_completion: None,
         }
     }
@@ -93,10 +93,10 @@ pub struct KeepBResolver;
 impl ConflictResolver for KeepBResolver {
     fn resolve_item(&self, conflict: ConflictInfo, mapping_uid: MappingUid) -> ItemOp {
         ItemOp::UpdateA(UpdateA {
-            source_b: conflict.b,
+            source_b: conflict.b.into(),
             target_a: conflict.a.into(),
             old: conflict.old,
-            mapping_uid,
+            mapping_uid: MappingUidSource::Immediate(mapping_uid),
             on_complete: None,
         })
     }
@@ -114,7 +114,7 @@ impl ConflictResolver for KeepBResolver {
             value: value_b,
             side: Side::A,
             mapping,
-            mapping_uid,
+            mapping_uid: MappingUidSource::Immediate(mapping_uid),
             deletion_completion: None,
         }
     }

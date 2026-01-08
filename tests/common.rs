@@ -1,6 +1,7 @@
 // Copyright 2023-2026 Hugo Osvaldo Barrera
 //
 // SPDX-License-Identifier: EUPL-1.2
+#![allow(dead_code)] // Bug in cargo; warns about used symbols being unused.
 
 //! Common test utilities shared across test files.
 

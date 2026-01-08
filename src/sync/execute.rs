@@ -252,10 +252,22 @@ impl Executor {
         // signaling completion even on error.
         match op {
             ItemOp::StatusOnly(data) => self.execute_status_action(data, status).await,
-            ItemOp::CreateInA(data) => self.execute_create_in_a(data, storage_a, status).await,
-            ItemOp::CreateInB(data) => self.execute_create_in_b(data, storage_b, status).await,
-            ItemOp::UpdateA(data) => self.execute_update_a(&data, storage_a, status).await,
-            ItemOp::UpdateB(data) => self.execute_update_b(&data, storage_b, status).await,
+            ItemOp::CreateInA(data) => {
+                self.execute_create_in_a(data, storage_a, storage_b, status)
+                    .await
+            }
+            ItemOp::CreateInB(data) => {
+                self.execute_create_in_b(data, storage_a, storage_b, status)
+                    .await
+            }
+            ItemOp::UpdateA(data) => {
+                self.execute_update_a(&data, storage_a, storage_b, status)
+                    .await
+            }
+            ItemOp::UpdateB(data) => {
+                self.execute_update_b(&data, storage_a, storage_b, status)
+                    .await
+            }
             ItemOp::DeleteA(data) => self.execute_delete_a(&data, storage_a, status).await,
             ItemOp::DeleteB(data) => self.execute_delete_b(&data, storage_b, status).await,
             ItemOp::Conflict {
@@ -283,6 +295,7 @@ impl Executor {
     /// # Errors
     ///
     /// Returns `Err(_)` if a fatal error occurred when interacting with the status database.
+    #[allow(clippy::too_many_lines)]
     async fn execute_property_op(
         &self,
         mut op: PropertyOp,
@@ -341,6 +354,16 @@ impl Executor {
                     ));
                     Ok(())
                 } else {
+                    let mapping_uid = match mapping_uid.clone().resolve().await {
+                        Ok(uid) => uid,
+                        Err(err) => {
+                            (self.on_error)(SyncError::new(
+                                Operation::Property(op_for_error),
+                                err.into(),
+                            ));
+                            return Ok(());
+                        }
+                    };
                     status.set_property(mapping_uid, href_a, href_b, property.name(), &value)
                 }
             }
@@ -364,6 +387,16 @@ impl Executor {
                     ));
                     Ok(())
                 } else {
+                    let mapping_uid = match mapping_uid.clone().resolve().await {
+                        Ok(uid) => uid,
+                        Err(err) => {
+                            (self.on_error)(SyncError::new(
+                                Operation::Property(op_for_error),
+                                err.into(),
+                            ));
+                            return Ok(());
+                        }
+                    };
                     status.delete_property(mapping_uid, href_a, href_b, property.name())
                 }
             }
@@ -375,6 +408,16 @@ impl Executor {
             } => {
                 let href_a = mapping.a().href();
                 let href_b = mapping.b().href();
+                let mapping_uid = match mapping_uid.clone().resolve().await {
+                    Ok(uid) => uid,
+                    Err(err) => {
+                        (self.on_error)(SyncError::new(
+                            Operation::Property(op_for_error),
+                            err.into(),
+                        ));
+                        return Ok(());
+                    }
+                };
                 status.delete_property(mapping_uid, href_a, href_b, property.name())
             }
             PropertyOp::UpdateStatus {
@@ -386,6 +429,16 @@ impl Executor {
             } => {
                 let href_a = mapping.a().href();
                 let href_b = mapping.b().href();
+                let mapping_uid = match mapping_uid.clone().resolve().await {
+                    Ok(uid) => uid,
+                    Err(err) => {
+                        (self.on_error)(SyncError::new(
+                            Operation::Property(op_for_error),
+                            err.into(),
+                        ));
+                        return Ok(());
+                    }
+                };
                 status.set_property(mapping_uid, href_a, href_b, property.name(), &value)
             }
             PropertyOp::PropertyConflict { property, .. } => {
@@ -435,6 +488,7 @@ impl Executor {
         &self,
         data: CreateInA,
         storage_a: &dyn Storage,
+        storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
         debug!("Creating item in A from {}", data.source_b.state.href);
@@ -450,15 +504,30 @@ impl Executor {
             }
         };
 
+        let item_data = match &data.source_b.data {
+            Some(d) => d.clone(),
+            // Should only happen for one way sync.
+            None => match storage_b.get_item(&data.source_b.state.href).await {
+                Ok((item, _etag)) => item,
+                Err(err) => {
+                    (self.on_error)(SyncError::new(
+                        Operation::Item(ItemOp::CreateInA(data)),
+                        ExecutionError::Storage(err),
+                    ));
+                    return Ok(());
+                }
+            },
+        };
+
         let opts = CreateItemOptions::default();
         match storage_a
-            .create_item(&data.collection_a, &data.source_b.data, opts)
+            .create_item(&data.collection_a, &item_data, opts)
             .await
         {
             Ok(new_a) => status.insert_item(
                 mapping_uid,
-                &data.source_b.data.ident(),
-                &data.source_b.data.hash(),
+                &item_data.ident(),
+                &item_data.hash(),
                 &new_a,
                 &data.source_b.to_item_ver(),
             ),
@@ -476,6 +545,7 @@ impl Executor {
     async fn execute_create_in_b(
         &self,
         data: CreateInB,
+        storage_a: &dyn Storage,
         storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
@@ -492,15 +562,30 @@ impl Executor {
             }
         };
 
+        let item_data = match &data.source_a.data {
+            Some(d) => d.clone(),
+            // Should only happen for one way sync.
+            None => match storage_a.get_item(&data.source_a.state.href).await {
+                Ok((item, _etag)) => item,
+                Err(err) => {
+                    (self.on_error)(SyncError::new(
+                        Operation::Item(ItemOp::CreateInB(data)),
+                        ExecutionError::Storage(err),
+                    ));
+                    return Ok(());
+                }
+            },
+        };
+
         let opts = CreateItemOptions::default();
         match storage_b
-            .create_item(&data.collection_b, &data.source_a.data, opts)
+            .create_item(&data.collection_b, &item_data, opts)
             .await
         {
             Ok(new_b) => status.insert_item(
                 mapping_uid,
-                &data.source_a.data.ident(),
-                &data.source_a.data.hash(),
+                &item_data.ident(),
+                &item_data.hash(),
                 &data.source_a.to_item_ver(),
                 &new_b,
             ),
@@ -519,39 +604,56 @@ impl Executor {
         &self,
         data: &super::operation::UpdateA,
         storage_a: &dyn Storage,
+        storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
         debug!("Updating A from {}", data.source_b.state.href);
 
+        let item_data = match &data.source_b.data {
+            Some(d) => d.clone(),
+            // Should only happen for one way sync.
+            None => match storage_b.get_item(&data.source_b.state.href).await {
+                Ok((item, _etag)) => item,
+                Err(err) => {
+                    (self.on_error)(SyncError::new(
+                        Operation::Item(ItemOp::UpdateA(data.clone())),
+                        ExecutionError::Storage(err),
+                    ));
+                    return Ok(());
+                }
+            },
+        };
+
         match storage_a
-            .update_item(
-                &data.target_a.href,
-                &data.target_a.etag,
-                &data.source_b.data,
-            )
+            .update_item(&data.target_a.href, &data.target_a.etag, &item_data)
             .await
         {
             Ok(new_etag_a) => {
                 let new_a = ItemVersion::new(data.target_a.href.clone(), new_etag_a);
                 let new_b = data.source_b.to_item_ver();
 
-                match &data.old {
+                if let Some(old) = &data.old {
                     // Common case.
-                    Some(old) => status.update_item(
-                        &data.source_b.data.hash(),
-                        &old.a,
-                        &old.b,
+                    status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
+                } else {
+                    // Only possible via conflict resolution or first sync.
+                    let mapping_uid = match data.mapping_uid.clone().resolve().await {
+                        Ok(uid) => uid,
+                        Err(err) => {
+                            (self.on_error)(SyncError::new(
+                                Operation::Item(ItemOp::UpdateA(data.clone())),
+                                err.into(),
+                            ));
+                            return Ok(());
+                        }
+                    };
+                    status.insert_item(
+                        mapping_uid,
+                        &item_data.ident(),
+                        &item_data.hash(),
                         &new_a,
                         &new_b,
-                    ),
-                    // Only possible via conflict resolution.
-                    None => status.insert_item(
-                        data.mapping_uid,
-                        &data.source_b.data.ident(),
-                        &data.source_b.data.hash(),
-                        &new_a,
-                        &new_b,
-                    ),
+                    )
                 }
             }
             Err(err) => {
@@ -568,40 +670,57 @@ impl Executor {
     async fn execute_update_b(
         &self,
         data: &super::operation::UpdateB,
+        storage_a: &dyn Storage,
         storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
         debug!("Updating B from {}", data.source_a.state.href);
 
+        let item_data = match &data.source_a.data {
+            Some(d) => d.clone(),
+            // Should only happen for one way sync.
+            None => match storage_a.get_item(&data.source_a.state.href).await {
+                Ok((item, _etag)) => item,
+                Err(err) => {
+                    (self.on_error)(SyncError::new(
+                        Operation::Item(ItemOp::UpdateB(data.clone())),
+                        ExecutionError::Storage(err),
+                    ));
+                    return Ok(());
+                }
+            },
+        };
+
         match storage_b
-            .update_item(
-                &data.target_b.href,
-                &data.target_b.etag,
-                &data.source_a.data,
-            )
+            .update_item(&data.target_b.href, &data.target_b.etag, &item_data)
             .await
         {
             Ok(new_etag_b) => {
                 let new_a = data.source_a.to_item_ver();
                 let new_b = ItemVersion::new(data.target_b.href.clone(), new_etag_b);
 
-                match &data.old {
+                if let Some(old) = &data.old {
                     // Common case.
-                    Some(old) => status.update_item(
-                        &data.source_a.data.hash(),
-                        &old.a,
-                        &old.b,
+                    status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
+                } else {
+                    // Only possible via conflict resolution or first sync.
+                    let mapping_uid = match data.mapping_uid.clone().resolve().await {
+                        Ok(uid) => uid,
+                        Err(err) => {
+                            (self.on_error)(SyncError::new(
+                                Operation::Item(ItemOp::UpdateB(data.clone())),
+                                err.into(),
+                            ));
+                            return Ok(());
+                        }
+                    };
+                    status.insert_item(
+                        mapping_uid,
+                        &item_data.ident(),
+                        &item_data.hash(),
                         &new_a,
                         &new_b,
-                    ),
-                    // Only possible via conflict resolution.
-                    None => status.insert_item(
-                        data.mapping_uid,
-                        &data.source_a.data.ident(),
-                        &data.source_a.data.hash(),
-                        &new_a,
-                        &new_b,
-                    ),
+                    )
                 }
             }
             Err(err) => {
@@ -627,7 +746,19 @@ impl Executor {
             .delete_item(&data.target_a.href, &data.target_a.etag)
             .await
         {
-            Ok(()) => status.delete_item(data.mapping_uid, &data.uid),
+            Ok(()) => {
+                let mapping_uid = match data.mapping_uid.clone().resolve().await {
+                    Ok(uid) => uid,
+                    Err(err) => {
+                        (self.on_error)(SyncError::new(
+                            Operation::Item(data.clone().into()),
+                            err.into(),
+                        ));
+                        return Ok(());
+                    }
+                };
+                status.delete_item(mapping_uid, &data.uid)
+            }
             Err(err) => {
                 (self.on_error)(SyncError::new(
                     Operation::Item(data.clone().into()),
@@ -651,7 +782,19 @@ impl Executor {
             .delete_item(&data.target_b.href, &data.target_b.etag)
             .await
         {
-            Ok(()) => status.delete_item(data.mapping_uid, &data.uid),
+            Ok(()) => {
+                let mapping_uid = match data.mapping_uid.clone().resolve().await {
+                    Ok(uid) => uid,
+                    Err(err) => {
+                        (self.on_error)(SyncError::new(
+                            Operation::Item(data.clone().into()),
+                            err.into(),
+                        ));
+                        return Ok(());
+                    }
+                };
+                status.delete_item(mapping_uid, &data.uid)
+            }
             Err(err) => {
                 (self.on_error)(SyncError::new(
                     Operation::Item(data.clone().into()),

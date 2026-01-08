@@ -843,6 +843,8 @@ async fn sync_continues_after_unchanged_items() {
                 update
                     .source_a
                     .data
+                    .as_ref()
+                    .expect("UpdateB should have data")
                     .as_str()
                     .contains("Event Three MODIFIED"),
                 "UpdateB should contain the modified content"

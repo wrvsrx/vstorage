@@ -12,9 +12,10 @@ use crate::Href;
 use crate::base::{ItemVersion, Property};
 use crate::sync::conflict::ConflictInfo;
 use crate::sync::ordering::CompletionDroppedError;
+use crate::sync::plan::ItemSource;
 
 use super::ordering::{CompletionHandle, DeletionCompletionHandle, DeletionWaitHandle, WaitHandle};
-use super::plan::{ItemWithData, ResolvedMapping, StatusAction, StatusVersions};
+use super::plan::{ResolvedMapping, StatusAction, StatusVersions};
 use super::status::{MappingUid, Side};
 
 /// Operation to be executed on a pair.
@@ -133,7 +134,7 @@ impl MappingUidSource {
 /// Create item in storage A from source in storage B.
 #[derive(Debug, Clone)]
 pub struct CreateInA {
-    pub source_b: ItemWithData,
+    pub source_b: ItemSource,
     pub collection_a: Href,
     pub mapping_uid: MappingUidSource,
     /// Optional handle to signal collection deletion barrier when this operation completes.
@@ -149,7 +150,7 @@ impl From<CreateInA> for ItemOp {
 /// Create item in storage B from source in storage A.
 #[derive(Debug, Clone)]
 pub struct CreateInB {
-    pub source_a: ItemWithData,
+    pub source_a: ItemSource,
     pub collection_b: Href,
     pub mapping_uid: MappingUidSource,
     /// Optional handle to signal collection deletion barrier when this operation completes.
@@ -165,12 +166,12 @@ impl From<CreateInB> for ItemOp {
 /// Update item in storage A from storage B.
 #[derive(Debug, Clone)]
 pub struct UpdateA {
-    pub source_b: ItemWithData,
+    pub source_b: ItemSource,
     pub target_a: ItemVersion,
     /// Previous versions from status database.
     /// Should only be `None` in case of conflict resolution or manual operations.
     pub old: Option<StatusVersions>,
-    pub mapping_uid: MappingUid,
+    pub mapping_uid: MappingUidSource,
     /// Optional handle to signal collection deletion barrier when this operation completes.
     pub on_complete: Option<DeletionCompletionHandle>,
 }
@@ -184,12 +185,12 @@ impl From<UpdateA> for ItemOp {
 /// Update item in storage B from storage A.
 #[derive(Debug, Clone)]
 pub struct UpdateB {
-    pub source_a: ItemWithData,
+    pub source_a: ItemSource,
     pub target_b: ItemVersion,
     /// Previous versions from status database.
     /// Should only be `None` in case of conflict resolution or manual operations.
     pub old: Option<StatusVersions>,
-    pub mapping_uid: MappingUid,
+    pub mapping_uid: MappingUidSource,
     /// Optional handle to signal collection deletion barrier when this operation completes.
     pub on_complete: Option<DeletionCompletionHandle>,
 }
@@ -205,7 +206,7 @@ impl From<UpdateB> for ItemOp {
 pub struct DeleteA {
     pub target_a: ItemVersion,
     pub uid: String,
-    pub mapping_uid: MappingUid,
+    pub mapping_uid: MappingUidSource,
     /// Optional handle to signal collection deletion barrier when this operation completes.
     pub on_complete: Option<DeletionCompletionHandle>,
 }
@@ -221,7 +222,7 @@ impl From<DeleteA> for ItemOp {
 pub struct DeleteB {
     pub target_b: ItemVersion,
     pub uid: String,
-    pub mapping_uid: MappingUid,
+    pub mapping_uid: MappingUidSource,
     /// Optional handle to signal collection deletion barrier when this operation completes.
     pub on_complete: Option<DeletionCompletionHandle>,
 }
@@ -323,10 +324,10 @@ impl ItemOp {
         match self {
             ItemOp::CreateInA(inner) => inner.mapping_uid.clone(),
             ItemOp::CreateInB(inner) => inner.mapping_uid.clone(),
-            ItemOp::UpdateA(inner) => MappingUidSource::Immediate(inner.mapping_uid),
-            ItemOp::UpdateB(inner) => MappingUidSource::Immediate(inner.mapping_uid),
-            ItemOp::DeleteA(inner) => MappingUidSource::Immediate(inner.mapping_uid),
-            ItemOp::DeleteB(inner) => MappingUidSource::Immediate(inner.mapping_uid),
+            ItemOp::UpdateA(inner) => inner.mapping_uid.clone(),
+            ItemOp::UpdateB(inner) => inner.mapping_uid.clone(),
+            ItemOp::DeleteA(inner) => inner.mapping_uid.clone(),
+            ItemOp::DeleteB(inner) => inner.mapping_uid.clone(),
             ItemOp::StatusOnly(inner) => inner.mapping_uid.clone(),
             ItemOp::Conflict { mapping_uid, .. } => mapping_uid.clone(),
         }
@@ -342,7 +343,7 @@ pub enum PropertyOp {
         value: String,
         side: Side,
         mapping: Arc<ResolvedMapping>,
-        mapping_uid: MappingUid,
+        mapping_uid: MappingUidSource,
         /// Optional handle to signal collection deletion barrier when this operation completes.
         deletion_completion: Option<DeletionCompletionHandle>,
     },
@@ -352,7 +353,7 @@ pub enum PropertyOp {
         property: Property,
         side: Side,
         mapping: Arc<ResolvedMapping>,
-        mapping_uid: MappingUid,
+        mapping_uid: MappingUidSource,
         /// Optional handle to signal collection deletion barrier when this operation completes.
         deletion_completion: Option<DeletionCompletionHandle>,
     },
@@ -361,7 +362,7 @@ pub enum PropertyOp {
     ClearStatus {
         property: Property,
         mapping: Arc<ResolvedMapping>,
-        mapping_uid: MappingUid,
+        mapping_uid: MappingUidSource,
         /// Optional handle to signal collection deletion barrier when this operation completes.
         deletion_completion: Option<DeletionCompletionHandle>,
     },
@@ -371,7 +372,7 @@ pub enum PropertyOp {
         property: Property,
         value: String,
         mapping: Arc<ResolvedMapping>,
-        mapping_uid: MappingUid,
+        mapping_uid: MappingUidSource,
         /// Optional handle to signal collection deletion barrier when this operation completes.
         deletion_completion: Option<DeletionCompletionHandle>,
     },
@@ -382,7 +383,7 @@ pub enum PropertyOp {
         value_a: String,
         value_b: String,
         mapping: Arc<ResolvedMapping>,
-        mapping_uid: MappingUid,
+        mapping_uid: MappingUidSource,
         /// Optional handle to signal collection deletion barrier when this operation completes.
         deletion_completion: Option<DeletionCompletionHandle>,
     },

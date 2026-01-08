@@ -30,7 +30,9 @@ use self::{mapping::create_mappings_for_pair, stream::PlanStreamState};
 use super::declare::StoragePair;
 
 // Re-exports.
-pub use items::{ItemDataSource, ItemForPlanning, ItemWithData, StatusAction, StatusVersions};
+pub use items::{
+    ItemDataSource, ItemForPlanning, ItemSource, ItemWithData, StatusAction, StatusVersions,
+};
 pub use mapping::{ResolvedCollection, ResolvedMapping};
 pub use stream::resolve_conflicts;
 

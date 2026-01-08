@@ -101,13 +101,12 @@ where
                         mapping,
                         mapping_uid,
                         ..
-                    }) => Ok(Operation::Property(resolver.resolve_property(
-                        property,
-                        value_a,
-                        value_b,
-                        mapping,
-                        mapping_uid,
-                    ))),
+                    }) => match mapping_uid.resolve().await {
+                        Ok(uid) => Ok(Operation::Property(
+                            resolver.resolve_property(property, value_a, value_b, mapping, uid),
+                        )),
+                        Err(err) => Err(PlanError::from(err)),
+                    },
                     // Pass through non-conflict operations unchanged
                     op => Ok(op),
                 },
