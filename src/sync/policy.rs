@@ -15,7 +15,6 @@ use super::{
     plan::{
         ResolvedMapping,
         changes::{ItemChange, PropertyChange},
-        items::{plan_both_exist, plan_neither_exists, plan_only_a_exists, plan_only_b_exists},
     },
     status::{MappingUid, Side},
 };
@@ -64,26 +63,26 @@ impl SyncPolicy for TwoWaySync {
         let on_complete_handle = on_complete.map(DeletionBarrier::completion_handle);
 
         match change {
-            ItemChange::OnNeither { uid, previous } => Some(plan_neither_exists(
+            ItemChange::OnNeither { uid, previous } => Some(TwoWaySync::plan_neither_exists(
                 Some(previous),
                 &uid,
                 on_complete_handle,
             )),
-            ItemChange::OnlyA { current, previous } => Some(plan_only_a_exists(
+            ItemChange::OnlyA { current, previous } => Some(TwoWaySync::plan_only_a_exists(
                 &current,
                 previous,
                 mapping,
                 mapping_uid_source,
                 on_complete_handle,
             )),
-            ItemChange::OnlyB { current, previous } => Some(plan_only_b_exists(
+            ItemChange::OnlyB { current, previous } => Some(TwoWaySync::plan_only_b_exists(
                 &current,
                 previous,
                 mapping,
                 mapping_uid_source,
                 on_complete_handle,
             )),
-            ItemChange::OnBoth { a, b, previous } => plan_both_exist(
+            ItemChange::OnBoth { a, b, previous } => TwoWaySync::plan_both_exist(
                 &a,
                 &b,
                 previous,

@@ -297,336 +297,343 @@ pub(crate) fn detect_item_change(
     }
 }
 
-/// Handle case where item exists on neither side.
-pub(crate) fn plan_neither_exists(
-    previous: Option<StatusForItemWithUid>,
-    uid: &str,
-    on_complete: Option<DeletionCompletionHandle>,
-) -> ItemOp {
-    match previous {
-        None => unreachable!("no action for item that doesn't exist anywhere"),
-        Some(prev) => {
-            // Was in status, now deleted from both. Clear status.
-            ItemOp::StatusOnly(StatusOnly {
-                action: StatusAction::Clear {
-                    uid: uid.to_string(),
-                },
-                mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
-                on_complete,
-            })
-        }
-    }
-}
-
-/// Handle case where item exists only on side B.
-pub(crate) fn plan_only_b_exists(
-    b: &ItemForPlanning,
-    previous: Option<StatusForItemWithUid>,
-    mapping: &ResolvedMapping,
-    mapping_uid_source: MappingUidSource,
-    on_complete: Option<DeletionCompletionHandle>,
-) -> ItemOp {
-    match &b.data {
-        ItemDataSource::Changed(data_b) => match previous {
-            None => ItemOp::CreateInA(CreateInA {
-                source_b: item_with_data(b, data_b),
-                collection_a: mapping.a().href().clone(),
-                mapping_uid: mapping_uid_source,
-                on_complete,
-            }),
+impl crate::sync::policy::TwoWaySync {
+    /// Handle case where item exists on neither side.
+    pub(crate) fn plan_neither_exists(
+        previous: Option<StatusForItemWithUid>,
+        uid: &str,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> ItemOp {
+        match previous {
+            None => unreachable!("no action for item that doesn't exist anywhere"),
             Some(prev) => {
-                if b.state.hash == prev.status.hash {
-                    ItemOp::DeleteB(DeleteB {
-                        target_b: b.to_item_ver(),
-                        uid: b.state.uid.clone(),
-                        mapping_uid: prev.mapping_uid,
-                        on_complete,
-                    })
-                } else {
-                    warn!("Item deleted in A but changed in B: {}.", b.state.uid);
-                    ItemOp::CreateInA(CreateInA {
-                        source_b: item_with_data(b, data_b),
-                        collection_a: mapping.a().href().clone(),
-                        mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
-                        on_complete,
-                    })
-                }
-            }
-        },
-        ItemDataSource::Unchanged { mapping_uid, .. } => ItemOp::DeleteB(DeleteB {
-            target_b: b.to_item_ver(),
-            uid: b.state.uid.clone(),
-            mapping_uid: *mapping_uid,
-            on_complete,
-        }),
-    }
-}
-
-/// Handle case where item exists only on side A.
-pub(crate) fn plan_only_a_exists(
-    a: &ItemForPlanning,
-    previous: Option<StatusForItemWithUid>,
-    mapping: &ResolvedMapping,
-    mapping_uid_source: MappingUidSource,
-    on_complete: Option<DeletionCompletionHandle>,
-) -> ItemOp {
-    match &a.data {
-        ItemDataSource::Changed(data_a) => match previous {
-            None => ItemOp::CreateInB(CreateInB {
-                source_a: item_with_data(a, data_a),
-                collection_b: mapping.b().href().clone(),
-                mapping_uid: mapping_uid_source,
-                on_complete,
-            }),
-            Some(prev) => {
-                if a.state.hash == prev.status.hash {
-                    ItemOp::DeleteA(DeleteA {
-                        target_a: a.to_item_ver(),
-                        uid: a.state.uid.clone(),
-                        mapping_uid: prev.mapping_uid,
-                        on_complete,
-                    })
-                } else {
-                    warn!("Item deleted in B but changed in A: {}.", a.state.uid);
-                    ItemOp::CreateInB(CreateInB {
-                        source_a: item_with_data(a, data_a),
-                        collection_b: mapping.b().href().clone(),
-                        mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
-                        on_complete,
-                    })
-                }
-            }
-        },
-        ItemDataSource::Unchanged { mapping_uid, .. } => ItemOp::DeleteA(DeleteA {
-            target_a: a.to_item_ver(),
-            uid: a.state.uid.clone(),
-            mapping_uid: *mapping_uid,
-            on_complete,
-        }),
-    }
-}
-
-/// Handle case where both items have changed (or are new).
-#[allow(clippy::too_many_arguments)]
-fn plan_both_changed(
-    a: &ItemForPlanning,
-    b: &ItemForPlanning,
-    data_a: &Item,
-    data_b: &Item,
-    previous: Option<StatusForItemWithUid>,
-    mapping: &Arc<ResolvedMapping>,
-    mapping_uid_source: MappingUidSource,
-    on_complete: Option<DeletionCompletionHandle>,
-) -> Option<ItemOp> {
-    match previous {
-        None => {
-            if a.state.hash == b.state.hash {
-                Some(ItemOp::StatusOnly(StatusOnly {
-                    action: StatusAction::Insert {
-                        uid: a.state.uid.clone(),
-                        hash: a.state.hash.clone(),
-                        versions: StatusVersions {
-                            a: a.to_item_ver(),
-                            b: b.to_item_ver(),
-                        },
+                // Was in status, now deleted from both. Clear status.
+                ItemOp::StatusOnly(StatusOnly {
+                    action: StatusAction::Clear {
+                        uid: uid.to_string(),
                     },
-                    mapping_uid: mapping_uid_source.clone(),
+                    mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
                     on_complete,
-                }))
-            } else {
-                Some(ItemOp::Conflict {
-                    info: ConflictInfo {
-                        a: item_with_data(a, data_a),
-                        b: item_with_data(b, data_b),
-                        old: None,
-                        collection_a: mapping.a().href().clone(),
-                        collection_b: mapping.b().href().clone(),
-                    },
-                    mapping: mapping.clone(),
-                    mapping_uid: mapping_uid_source,
-                    deletion_completion: on_complete,
                 })
             }
         }
-        Some(prev) => {
-            let a_changed = a.state.hash != prev.status.hash;
-            let b_changed = b.state.hash != prev.status.hash;
+    }
 
-            if a.state.hash == b.state.hash {
-                if a.state.hash != prev.status.hash || *a != prev.status.a || *b != prev.status.b {
+    /// Handle case where item exists only on side B.
+    pub(crate) fn plan_only_b_exists(
+        b: &ItemForPlanning,
+        previous: Option<StatusForItemWithUid>,
+        mapping: &ResolvedMapping,
+        mapping_uid_source: MappingUidSource,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> ItemOp {
+        match &b.data {
+            ItemDataSource::Changed(data_b) => match previous {
+                None => ItemOp::CreateInA(CreateInA {
+                    source_b: item_with_data(b, data_b),
+                    collection_a: mapping.a().href().clone(),
+                    mapping_uid: mapping_uid_source,
+                    on_complete,
+                }),
+                Some(prev) => {
+                    if b.state.hash == prev.status.hash {
+                        ItemOp::DeleteB(DeleteB {
+                            target_b: b.to_item_ver(),
+                            uid: b.state.uid.clone(),
+                            mapping_uid: prev.mapping_uid,
+                            on_complete,
+                        })
+                    } else {
+                        warn!("Item deleted in A but changed in B: {}.", b.state.uid);
+                        ItemOp::CreateInA(CreateInA {
+                            source_b: item_with_data(b, data_b),
+                            collection_a: mapping.a().href().clone(),
+                            mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
+                            on_complete,
+                        })
+                    }
+                }
+            },
+            ItemDataSource::Unchanged { mapping_uid, .. } => ItemOp::DeleteB(DeleteB {
+                target_b: b.to_item_ver(),
+                uid: b.state.uid.clone(),
+                mapping_uid: *mapping_uid,
+                on_complete,
+            }),
+        }
+    }
+
+    /// Handle case where item exists only on side A.
+    pub(crate) fn plan_only_a_exists(
+        a: &ItemForPlanning,
+        previous: Option<StatusForItemWithUid>,
+        mapping: &ResolvedMapping,
+        mapping_uid_source: MappingUidSource,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> ItemOp {
+        match &a.data {
+            ItemDataSource::Changed(data_a) => match previous {
+                None => ItemOp::CreateInB(CreateInB {
+                    source_a: item_with_data(a, data_a),
+                    collection_b: mapping.b().href().clone(),
+                    mapping_uid: mapping_uid_source,
+                    on_complete,
+                }),
+                Some(prev) => {
+                    if a.state.hash == prev.status.hash {
+                        ItemOp::DeleteA(DeleteA {
+                            target_a: a.to_item_ver(),
+                            uid: a.state.uid.clone(),
+                            mapping_uid: prev.mapping_uid,
+                            on_complete,
+                        })
+                    } else {
+                        warn!("Item deleted in B but changed in A: {}.", a.state.uid);
+                        ItemOp::CreateInB(CreateInB {
+                            source_a: item_with_data(a, data_a),
+                            collection_b: mapping.b().href().clone(),
+                            mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
+                            on_complete,
+                        })
+                    }
+                }
+            },
+            ItemDataSource::Unchanged { mapping_uid, .. } => ItemOp::DeleteA(DeleteA {
+                target_a: a.to_item_ver(),
+                uid: a.state.uid.clone(),
+                mapping_uid: *mapping_uid,
+                on_complete,
+            }),
+        }
+    }
+
+    /// Handle case where both items have changed (or are new).
+    #[allow(clippy::too_many_arguments)]
+    fn plan_both_changed(
+        a: &ItemForPlanning,
+        b: &ItemForPlanning,
+        data_a: &Item,
+        data_b: &Item,
+        previous: Option<StatusForItemWithUid>,
+        mapping: &Arc<ResolvedMapping>,
+        mapping_uid_source: MappingUidSource,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> Option<ItemOp> {
+        match previous {
+            None => {
+                if a.state.hash == b.state.hash {
                     Some(ItemOp::StatusOnly(StatusOnly {
-                        action: StatusAction::Update {
+                        action: StatusAction::Insert {
+                            uid: a.state.uid.clone(),
                             hash: a.state.hash.clone(),
-                            old: StatusVersions {
-                                a: prev.status.a,
-                                b: prev.status.b,
-                            },
-                            new: StatusVersions {
+                            versions: StatusVersions {
                                 a: a.to_item_ver(),
                                 b: b.to_item_ver(),
                             },
                         },
-                        mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
+                        mapping_uid: mapping_uid_source.clone(),
                         on_complete,
                     }))
                 } else {
-                    None
+                    Some(ItemOp::Conflict {
+                        info: ConflictInfo {
+                            a: item_with_data(a, data_a),
+                            b: item_with_data(b, data_b),
+                            old: None,
+                            collection_a: mapping.a().href().clone(),
+                            collection_b: mapping.b().href().clone(),
+                        },
+                        mapping: mapping.clone(),
+                        mapping_uid: mapping_uid_source,
+                        deletion_completion: on_complete,
+                    })
                 }
-            } else if !a_changed {
-                Some(ItemOp::UpdateA(UpdateA {
-                    source_b: item_with_data(b, data_b),
-                    target_a: a.to_item_ver(),
-                    old: Some(StatusVersions {
-                        a: prev.status.a,
-                        b: prev.status.b,
-                    }),
-                    mapping_uid: prev.mapping_uid,
-                    on_complete,
-                }))
-            } else if !b_changed {
-                Some(ItemOp::UpdateB(UpdateB {
-                    source_a: item_with_data(a, data_a),
-                    target_b: b.to_item_ver(),
-                    old: Some(StatusVersions {
-                        a: prev.status.a,
-                        b: prev.status.b,
-                    }),
-                    mapping_uid: prev.mapping_uid,
-                    on_complete,
-                }))
-            } else {
-                Some(ItemOp::Conflict {
-                    info: ConflictInfo {
-                        a: item_with_data(a, data_a),
-                        b: item_with_data(b, data_b),
+            }
+            Some(prev) => {
+                let a_changed = a.state.hash != prev.status.hash;
+                let b_changed = b.state.hash != prev.status.hash;
+
+                if a.state.hash == b.state.hash {
+                    if a.state.hash != prev.status.hash
+                        || *a != prev.status.a
+                        || *b != prev.status.b
+                    {
+                        Some(ItemOp::StatusOnly(StatusOnly {
+                            action: StatusAction::Update {
+                                hash: a.state.hash.clone(),
+                                old: StatusVersions {
+                                    a: prev.status.a,
+                                    b: prev.status.b,
+                                },
+                                new: StatusVersions {
+                                    a: a.to_item_ver(),
+                                    b: b.to_item_ver(),
+                                },
+                            },
+                            mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
+                            on_complete,
+                        }))
+                    } else {
+                        None
+                    }
+                } else if !a_changed {
+                    Some(ItemOp::UpdateA(UpdateA {
+                        source_b: item_with_data(b, data_b),
+                        target_a: a.to_item_ver(),
                         old: Some(StatusVersions {
                             a: prev.status.a,
                             b: prev.status.b,
                         }),
-                        collection_a: mapping.a().href().clone(),
-                        collection_b: mapping.b().href().clone(),
+                        mapping_uid: prev.mapping_uid,
+                        on_complete,
+                    }))
+                } else if !b_changed {
+                    Some(ItemOp::UpdateB(UpdateB {
+                        source_a: item_with_data(a, data_a),
+                        target_b: b.to_item_ver(),
+                        old: Some(StatusVersions {
+                            a: prev.status.a,
+                            b: prev.status.b,
+                        }),
+                        mapping_uid: prev.mapping_uid,
+                        on_complete,
+                    }))
+                } else {
+                    Some(ItemOp::Conflict {
+                        info: ConflictInfo {
+                            a: item_with_data(a, data_a),
+                            b: item_with_data(b, data_b),
+                            old: Some(StatusVersions {
+                                a: prev.status.a,
+                                b: prev.status.b,
+                            }),
+                            collection_a: mapping.a().href().clone(),
+                            collection_b: mapping.b().href().clone(),
+                        },
+                        mapping: Arc::clone(mapping),
+                        mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
+                        deletion_completion: on_complete,
+                    })
+                }
+            }
+        }
+    }
+
+    /// Handle case where both items are unchanged from previous sync.
+    fn plan_both_unchanged(
+        a: &ItemForPlanning,
+        b: &ItemForPlanning,
+        mapping_uid: MappingUid,
+        previous_a: &ItemVersion,
+        previous_b: &ItemVersion,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> Option<ItemOp> {
+        // Both unchanged from status. Check if href/etag drifted.
+        if *a != *previous_a || *b != *previous_b {
+            Some(ItemOp::StatusOnly(StatusOnly {
+                action: StatusAction::Update {
+                    hash: a.state.hash.clone(),
+                    old: StatusVersions {
+                        a: previous_a.clone(),
+                        b: previous_b.clone(),
                     },
-                    mapping: Arc::clone(mapping),
-                    mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
-                    deletion_completion: on_complete,
-                })
-            }
-        }
-    }
-}
-
-/// Handle case where both items are unchanged from previous sync.
-fn plan_both_unchanged(
-    a: &ItemForPlanning,
-    b: &ItemForPlanning,
-    mapping_uid: MappingUid,
-    previous_a: &ItemVersion,
-    previous_b: &ItemVersion,
-    on_complete: Option<DeletionCompletionHandle>,
-) -> Option<ItemOp> {
-    // Both unchanged from status. Check if href/etag drifted.
-    if *a != *previous_a || *b != *previous_b {
-        Some(ItemOp::StatusOnly(StatusOnly {
-            action: StatusAction::Update {
-                hash: a.state.hash.clone(),
-                old: StatusVersions {
-                    a: previous_a.clone(),
-                    b: previous_b.clone(),
+                    new: StatusVersions {
+                        a: a.to_item_ver(),
+                        b: b.to_item_ver(),
+                    },
                 },
-                new: StatusVersions {
-                    a: a.to_item_ver(),
-                    b: b.to_item_ver(),
-                },
-            },
-            mapping_uid: MappingUidSource::Immediate(mapping_uid),
-            on_complete,
-        }))
-    } else {
-        None
+                mapping_uid: MappingUidSource::Immediate(mapping_uid),
+                on_complete,
+            }))
+        } else {
+            None
+        }
     }
-}
 
-/// Handle case where item exists on both sides.
-pub(crate) fn plan_both_exist(
-    a: &ItemForPlanning,
-    b: &ItemForPlanning,
-    previous: Option<StatusForItemWithUid>,
-    mapping: &Arc<ResolvedMapping>,
-    mapping_uid_source: MappingUidSource,
-    on_complete: Option<DeletionCompletionHandle>,
-) -> Option<ItemOp> {
-    match (&a.data, &b.data) {
-        (ItemDataSource::Changed(data_a), ItemDataSource::Changed(data_b)) => plan_both_changed(
-            a,
-            b,
-            data_a,
-            data_b,
-            previous,
-            mapping,
-            mapping_uid_source,
-            on_complete,
-        ),
-        (
-            ItemDataSource::Changed(data_a),
-            ItemDataSource::Unchanged {
-                mapping_uid,
-                previous_hash,
-                previous_a,
-                previous_b,
-            },
-        ) => {
-            let mapping_uid = *mapping_uid;
-            if a.state.hash == *previous_hash {
-                None
-            } else {
-                Some(ItemOp::UpdateB(UpdateB {
-                    source_a: item_with_data(a, data_a),
-                    target_b: b.to_item_ver(),
-                    old: Some(StatusVersions {
-                        a: previous_a.clone(),
-                        b: previous_b.clone(),
-                    }),
-                    mapping_uid,
+    /// Handle case where item exists on both sides.
+    pub(crate) fn plan_both_exist(
+        a: &ItemForPlanning,
+        b: &ItemForPlanning,
+        previous: Option<StatusForItemWithUid>,
+        mapping: &Arc<ResolvedMapping>,
+        mapping_uid_source: MappingUidSource,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> Option<ItemOp> {
+        match (&a.data, &b.data) {
+            (ItemDataSource::Changed(data_a), ItemDataSource::Changed(data_b)) => {
+                Self::plan_both_changed(
+                    a,
+                    b,
+                    data_a,
+                    data_b,
+                    previous,
+                    mapping,
+                    mapping_uid_source,
                     on_complete,
-                }))
+                )
             }
-        }
-        (
-            ItemDataSource::Unchanged {
-                mapping_uid,
-                previous_hash,
-                previous_a,
-                previous_b,
-            },
-            ItemDataSource::Changed(data_b),
-        ) => {
-            let mapping_uid = *mapping_uid;
-            if b.state.hash == *previous_hash {
-                None
-            } else {
-                Some(ItemOp::UpdateA(UpdateA {
-                    source_b: item_with_data(b, data_b),
-                    target_a: a.to_item_ver(),
-                    old: Some(StatusVersions {
-                        a: previous_a.clone(),
-                        b: previous_b.clone(),
-                    }),
+            (
+                ItemDataSource::Changed(data_a),
+                ItemDataSource::Unchanged {
                     mapping_uid,
-                    on_complete,
-                }))
+                    previous_hash,
+                    previous_a,
+                    previous_b,
+                },
+            ) => {
+                let mapping_uid = *mapping_uid;
+                if a.state.hash == *previous_hash {
+                    None
+                } else {
+                    Some(ItemOp::UpdateB(UpdateB {
+                        source_a: item_with_data(a, data_a),
+                        target_b: b.to_item_ver(),
+                        old: Some(StatusVersions {
+                            a: previous_a.clone(),
+                            b: previous_b.clone(),
+                        }),
+                        mapping_uid,
+                        on_complete,
+                    }))
+                }
             }
+            (
+                ItemDataSource::Unchanged {
+                    mapping_uid,
+                    previous_hash,
+                    previous_a,
+                    previous_b,
+                },
+                ItemDataSource::Changed(data_b),
+            ) => {
+                let mapping_uid = *mapping_uid;
+                if b.state.hash == *previous_hash {
+                    None
+                } else {
+                    Some(ItemOp::UpdateA(UpdateA {
+                        source_b: item_with_data(b, data_b),
+                        target_a: a.to_item_ver(),
+                        old: Some(StatusVersions {
+                            a: previous_a.clone(),
+                            b: previous_b.clone(),
+                        }),
+                        mapping_uid,
+                        on_complete,
+                    }))
+                }
+            }
+            (
+                ItemDataSource::Unchanged {
+                    mapping_uid,
+                    previous_a,
+                    previous_b,
+                    ..
+                },
+                ItemDataSource::Unchanged { .. },
+            ) => Self::plan_both_unchanged(a, b, *mapping_uid, previous_a, previous_b, on_complete),
         }
-        (
-            ItemDataSource::Unchanged {
-                mapping_uid,
-                previous_a,
-                previous_b,
-                ..
-            },
-            ItemDataSource::Unchanged { .. },
-        ) => plan_both_unchanged(a, b, *mapping_uid, previous_a, previous_b, on_complete),
     }
-}
+} // End impl TwoWaySync
 
 /// Generate an item operation based on current state and previous synchronisation status.
 ///
