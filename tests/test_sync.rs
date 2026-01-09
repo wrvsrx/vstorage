@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: EUPL-1.2
 
+mod common;
+
 use futures_util::stream::TryStreamExt;
-use rand::{Rng, distr::Alphanumeric, rng};
-use std::fmt::Write;
 use std::path::Path;
 use std::sync::Arc;
 use tempfile::tempdir;
@@ -20,35 +20,7 @@ use vstorage::sync::{
 };
 use vstorage::vdir::VdirStorage;
 
-fn random_string(len: usize) -> String {
-    rng()
-        .sample_iter(Alphanumeric)
-        .take(len)
-        .map(char::from)
-        .collect()
-}
-
-fn minimal_icalendar(summary: &str) -> anyhow::Result<String> {
-    let uid = random_string(12);
-    minimal_icalendar_with_uid(&uid, summary)
-}
-
-fn minimal_icalendar_with_uid(uid: &str, summary: &str) -> anyhow::Result<String> {
-    let mut entry = String::new();
-
-    entry.push_str("BEGIN:VCALENDAR\r\n");
-    entry.push_str("VERSION:2.0\r\n");
-    entry.push_str("PRODID:-//hacksw/handcal//NONSGML v1.0//EN\r\n");
-    entry.push_str("BEGIN:VEVENT\r\n");
-    write!(entry, "UID:{uid}\r\n")?;
-    entry.push_str("DTSTAMP:19970610T172345Z\r\n");
-    entry.push_str("DTSTART:19970714T170000Z\r\n");
-    write!(entry, "SUMMARY:{summary}\r\n")?;
-    entry.push_str("END:VEVENT\r\n");
-    entry.push_str("END:VCALENDAR\r\n");
-
-    Ok(entry)
-}
+use common::{minimal_icalendar, minimal_icalendar_with_uid};
 
 /// Create a storage with three calendars each one with a single event.
 async fn create_populated_storage(path: &Path) -> Arc<dyn Storage> {
