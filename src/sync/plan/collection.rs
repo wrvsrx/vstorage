@@ -20,7 +20,7 @@ use crate::sync::{
 
 use super::{
     PlanError, ResolvedMapping,
-    items::{ItemForPlanning, StatusForItemWithUid, items_for_collection},
+    items::{ItemForPlanning, items_for_collection},
     property::load_and_create_property_operations,
 };
 
@@ -350,11 +350,7 @@ pub(super) async fn generate_next_collection_operation(
 
                     let previous = match (status, mapping_uid_source.immediate()) {
                         (Some(s), Some(m)) => match s.get_item_hash_by_uid(m, &uid) {
-                            Ok(Some(status)) => Some(StatusForItemWithUid {
-                                status,
-                                mapping_uid: m,
-                            }),
-                            Ok(None) => None,
+                            Ok(prev) => prev,
                             Err(e) => return Some(Err(e.into())),
                         },
                         _ => None,

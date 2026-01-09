@@ -296,7 +296,7 @@ impl SyncPolicy for OneWaySync {
             ItemChange::OnBoth { a, b, previous } => {
                 match (&a.data, previous) {
                     (ItemDataSource::Unchanged { .. }, Some(prev)) => {
-                        if b.state.etag == prev.status.b.etag {
+                        if b.state.etag == prev.b.etag {
                             None
                         } else {
                             Some(ItemOp::UpdateB(UpdateB {
@@ -306,8 +306,8 @@ impl SyncPolicy for OneWaySync {
                                 },
                                 target_b: b.state.into(),
                                 old: Some(StatusVersions {
-                                    a: prev.status.a.clone(),
-                                    b: prev.status.b.clone(),
+                                    a: prev.a.clone(),
+                                    b: prev.b.clone(),
                                 }),
                                 mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
                                 on_complete: on_complete_handle,
@@ -353,8 +353,8 @@ impl SyncPolicy for OneWaySync {
                             },
                             target_b: b.state.into(),
                             old: Some(StatusVersions {
-                                a: prev.status.a.clone(),
-                                b: prev.status.b.clone(),
+                                a: prev.a.clone(),
+                                b: prev.b.clone(),
                             }),
                             mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
                             on_complete: on_complete_handle,

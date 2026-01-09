@@ -8,7 +8,9 @@
 
 use crate::base::Property;
 
-use super::{ItemForPlanning, items::StatusForItemWithUid};
+use crate::sync::status::ItemPairStatus;
+
+use super::ItemForPlanning;
 
 /// Represents a detected state difference for an item.
 ///
@@ -18,26 +20,26 @@ pub enum ItemChange {
     /// Item exists only on side A.
     OnlyA {
         current: ItemForPlanning,
-        previous: Option<StatusForItemWithUid>,
+        previous: Option<ItemPairStatus>,
     },
 
     /// Item exists only on side B.
     OnlyB {
         current: ItemForPlanning,
-        previous: Option<StatusForItemWithUid>,
+        previous: Option<ItemPairStatus>,
     },
 
     /// Item exists on both sides.
     OnBoth {
         a: ItemForPlanning,
         b: ItemForPlanning,
-        previous: Option<StatusForItemWithUid>,
+        previous: Option<ItemPairStatus>,
     },
 
     /// Item deleted from both sides (only exists in status database).
     OnNeither {
         uid: String,
-        previous: StatusForItemWithUid,
+        previous: ItemPairStatus,
     },
 }
 

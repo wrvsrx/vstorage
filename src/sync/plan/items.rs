@@ -18,7 +18,7 @@ use crate::{
             UpdateB,
         },
         ordering::DeletionCompletionHandle,
-        status::{ItemPairStatus, ItemState, MappingUid, Side, StatusDatabase, StatusForItem},
+        status::{ItemPairStatus, ItemState, MappingUid, Side, StatusDatabase},
     },
 };
 
@@ -135,12 +135,6 @@ impl std::fmt::Display for StatusAction {
     }
 }
 
-/// Status of a previously synchronised item with its mapping UID.
-pub struct StatusForItemWithUid {
-    pub status: StatusForItem,
-    pub mapping_uid: MappingUid,
-}
-
 /// Data for an item, encoding whether it's changed or unchanged.
 ///
 /// If an item has changed or is new, then an instance for it shall be of variant `Changed`.
@@ -202,22 +196,22 @@ impl ItemForPlanning {
     /// Extracts the appropriate data based on the being queried.
     pub(in crate::sync) fn unchanged(pair: &ItemPairStatus, side: Side) -> ItemForPlanning {
         let current = match side {
-            Side::A => &pair.status.a,
-            Side::B => &pair.status.b,
+            Side::A => &pair.a,
+            Side::B => &pair.b,
         };
 
         ItemForPlanning {
             state: ItemState {
                 href: current.href.clone(),
-                uid: pair.status.uid.clone(),
+                uid: pair.uid.clone(),
                 etag: current.etag.clone(),
-                hash: pair.status.hash.clone(),
+                hash: pair.hash.clone(),
             },
             data: ItemDataSource::Unchanged {
                 mapping_uid: pair.mapping_uid,
-                previous_hash: pair.status.hash.clone(),
-                previous_a: pair.status.a.clone(),
-                previous_b: pair.status.b.clone(),
+                previous_hash: pair.hash.clone(),
+                previous_a: pair.a.clone(),
+                previous_b: pair.b.clone(),
             },
         }
     }
@@ -304,7 +298,7 @@ fn item_with_data(item: &ItemForPlanning, data: &Item) -> ItemWithData {
 pub(crate) fn detect_item_change(
     current_a: Option<ItemForPlanning>,
     current_b: Option<ItemForPlanning>,
-    previous: Option<StatusForItemWithUid>,
+    previous: Option<ItemPairStatus>,
     uid: String,
 ) -> super::changes::ItemChange {
     match (current_a, current_b, previous) {
@@ -334,7 +328,7 @@ pub(crate) fn detect_item_change(
 impl crate::sync::policy::TwoWaySync {
     /// Handle case where item exists on neither side.
     pub(crate) fn plan_neither_exists(
-        previous: Option<StatusForItemWithUid>,
+        previous: Option<ItemPairStatus>,
         uid: &str,
         on_complete: Option<DeletionCompletionHandle>,
     ) -> ItemOp {
@@ -356,7 +350,7 @@ impl crate::sync::policy::TwoWaySync {
     /// Handle case where item exists only on side B.
     pub(crate) fn plan_only_b_exists(
         b: &ItemForPlanning,
-        previous: Option<StatusForItemWithUid>,
+        previous: Option<ItemPairStatus>,
         mapping: &ResolvedMapping,
         mapping_uid_source: MappingUidSource,
         on_complete: Option<DeletionCompletionHandle>,
@@ -370,7 +364,7 @@ impl crate::sync::policy::TwoWaySync {
                     on_complete,
                 }),
                 Some(prev) => {
-                    if b.state.hash == prev.status.hash {
+                    if b.state.hash == prev.hash {
                         ItemOp::DeleteB(DeleteB {
                             target_b: b.to_item_ver(),
                             uid: b.state.uid.clone(),
@@ -400,7 +394,7 @@ impl crate::sync::policy::TwoWaySync {
     /// Handle case where item exists only on side A.
     pub(crate) fn plan_only_a_exists(
         a: &ItemForPlanning,
-        previous: Option<StatusForItemWithUid>,
+        previous: Option<ItemPairStatus>,
         mapping: &ResolvedMapping,
         mapping_uid_source: MappingUidSource,
         on_complete: Option<DeletionCompletionHandle>,
@@ -414,7 +408,7 @@ impl crate::sync::policy::TwoWaySync {
                     on_complete,
                 }),
                 Some(prev) => {
-                    if a.state.hash == prev.status.hash {
+                    if a.state.hash == prev.hash {
                         ItemOp::DeleteA(DeleteA {
                             target_a: a.to_item_ver(),
                             uid: a.state.uid.clone(),
@@ -448,7 +442,7 @@ impl crate::sync::policy::TwoWaySync {
         b: &ItemForPlanning,
         data_a: &Item,
         data_b: &Item,
-        previous: Option<StatusForItemWithUid>,
+        previous: Option<ItemPairStatus>,
         mapping: &Arc<ResolvedMapping>,
         mapping_uid_source: MappingUidSource,
         on_complete: Option<DeletionCompletionHandle>,
@@ -484,20 +478,17 @@ impl crate::sync::policy::TwoWaySync {
                 }
             }
             Some(prev) => {
-                let a_changed = a.state.hash != prev.status.hash;
-                let b_changed = b.state.hash != prev.status.hash;
+                let a_changed = a.state.hash != prev.hash;
+                let b_changed = b.state.hash != prev.hash;
 
                 if a.state.hash == b.state.hash {
-                    if a.state.hash != prev.status.hash
-                        || *a != prev.status.a
-                        || *b != prev.status.b
-                    {
+                    if a.state.hash != prev.hash || *a != prev.a || *b != prev.b {
                         Some(ItemOp::StatusOnly(StatusOnly {
                             action: StatusAction::Update {
                                 hash: a.state.hash.clone(),
                                 old: StatusVersions {
-                                    a: prev.status.a,
-                                    b: prev.status.b,
+                                    a: prev.a,
+                                    b: prev.b,
                                 },
                                 new: StatusVersions {
                                     a: a.to_item_ver(),
@@ -515,8 +506,8 @@ impl crate::sync::policy::TwoWaySync {
                         source_b: ItemSource::new(b, data_b),
                         target_a: a.to_item_ver(),
                         old: Some(StatusVersions {
-                            a: prev.status.a,
-                            b: prev.status.b,
+                            a: prev.a,
+                            b: prev.b,
                         }),
                         mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
                         on_complete,
@@ -526,8 +517,8 @@ impl crate::sync::policy::TwoWaySync {
                         source_a: ItemSource::new(a, data_a),
                         target_b: b.to_item_ver(),
                         old: Some(StatusVersions {
-                            a: prev.status.a,
-                            b: prev.status.b,
+                            a: prev.a,
+                            b: prev.b,
                         }),
                         mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
                         on_complete,
@@ -538,8 +529,8 @@ impl crate::sync::policy::TwoWaySync {
                             a: item_with_data(a, data_a),
                             b: item_with_data(b, data_b),
                             old: Some(StatusVersions {
-                                a: prev.status.a,
-                                b: prev.status.b,
+                                a: prev.a,
+                                b: prev.b,
                             }),
                             collection_a: mapping.a().href().clone(),
                             collection_b: mapping.b().href().clone(),
@@ -588,7 +579,7 @@ impl crate::sync::policy::TwoWaySync {
     pub(crate) fn plan_both_exist(
         a: &ItemForPlanning,
         b: &ItemForPlanning,
-        previous: Option<StatusForItemWithUid>,
+        previous: Option<ItemPairStatus>,
         mapping: &Arc<ResolvedMapping>,
         mapping_uid_source: MappingUidSource,
         on_complete: Option<DeletionCompletionHandle>,
