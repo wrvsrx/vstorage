@@ -9,12 +9,20 @@
 
 use std::sync::Arc;
 
+use log::warn;
+
+use crate::sync::status::ItemPairStatus;
+
 use super::{
-    operation::{CreateInB, DeleteB, ItemOp, MappingUidSource, PropertyOp, StatusOnly, UpdateB},
-    ordering::DeletionBarrier,
+    conflict::ConflictInfo,
+    operation::{
+        CreateInA, CreateInB, DeleteA, DeleteB, ItemOp, MappingUidSource, PropertyOp, StatusOnly,
+        UpdateA, UpdateB,
+    },
+    ordering::{DeletionBarrier, DeletionCompletionHandle},
     plan::{
-        ItemDataSource, ItemSource, ResolvedMapping, StatusAction, StatusVersions,
-        changes::{ItemChange, PropertyChange},
+        ExistingItem, ExistingItemPresence, ItemAnalysis, ItemSource, ItemWithData, NewItem,
+        ResolvedMapping, SideState, StatusAction, StatusVersions, changes::PropertyChange,
     },
     status::{MappingUid, Side},
 };
@@ -24,12 +32,12 @@ use super::{
 /// Separates the decision-making logic from state comparison. Different implementations can
 /// provide different synchronisation behaviors (two-way, one-way, etc.).
 pub trait SyncPolicy: Send + Sync {
-    /// Decide which item operation to perform based on detected change.
+    /// Decide which item operation to perform based on analysed item state.
     ///
     /// Returns `None` if no operation is needed.
     fn decide_item_action(
         &self,
-        change: ItemChange,
+        analysis: ItemAnalysis,
         mapping: &Arc<ResolvedMapping>,
         mapping_uid_source: MappingUidSource,
         on_complete: Option<&DeletionBarrier>,
@@ -55,41 +63,23 @@ pub struct TwoWaySync;
 impl SyncPolicy for TwoWaySync {
     fn decide_item_action(
         &self,
-        change: ItemChange,
+        analysis: ItemAnalysis,
         mapping: &Arc<ResolvedMapping>,
         mapping_uid_source: MappingUidSource,
         on_complete: Option<&DeletionBarrier>,
     ) -> Option<ItemOp> {
         let on_complete_handle = on_complete.map(DeletionBarrier::completion_handle);
 
-        match change {
-            ItemChange::OnNeither { uid, previous } => Some(TwoWaySync::plan_neither_exists(
-                Some(previous),
-                &uid,
-                on_complete_handle,
-            )),
-            ItemChange::OnlyA { current, previous } => Some(TwoWaySync::plan_only_a_exists(
-                &current,
-                previous,
+        match analysis {
+            ItemAnalysis::New(item) => Some(Self::plan_new_item(
+                item,
                 mapping,
                 mapping_uid_source,
                 on_complete_handle,
             )),
-            ItemChange::OnlyB { current, previous } => Some(TwoWaySync::plan_only_b_exists(
-                &current,
-                previous,
-                mapping,
-                mapping_uid_source,
-                on_complete_handle,
-            )),
-            ItemChange::OnBoth { a, b, previous } => TwoWaySync::plan_both_exist(
-                &a,
-                &b,
-                previous,
-                mapping,
-                mapping_uid_source,
-                on_complete_handle,
-            ),
+            ItemAnalysis::Existing(existing) => {
+                Self::plan_existing_item(existing, mapping, on_complete_handle)
+            }
         }
     }
 
@@ -227,168 +217,298 @@ impl SyncPolicy for TwoWaySync {
     }
 }
 
-/// One-way synchronisation policy.
+impl TwoWaySync {
+    /// Plan operations for a new item (no previous status entry).
+    fn plan_new_item(
+        item: NewItem,
+        mapping: &Arc<ResolvedMapping>,
+        mapping_uid_source: MappingUidSource,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> ItemOp {
+        match item {
+            NewItem::OnlyA { a } => ItemOp::CreateInB(CreateInB {
+                source_a: ItemSource::from(a),
+                collection_b: mapping.b().href().clone(),
+                old: None,
+                mapping_uid: mapping_uid_source,
+                on_complete,
+            }),
+            NewItem::OnlyB { b } => ItemOp::CreateInA(CreateInA {
+                source_b: ItemSource::from(b),
+                collection_a: mapping.a().href().clone(),
+                mapping_uid: mapping_uid_source,
+                on_complete,
+            }),
+            NewItem::OnBoth { a, b } => {
+                if a.state.hash == b.state.hash {
+                    ItemOp::StatusOnly(StatusOnly {
+                        action: StatusAction::Insert {
+                            uid: a.state.uid.clone(),
+                            hash: a.state.hash.clone(),
+                            versions: StatusVersions {
+                                a: a.to_item_ver(),
+                                b: b.to_item_ver(),
+                            },
+                        },
+                        mapping_uid: mapping_uid_source,
+                        on_complete,
+                    })
+                } else {
+                    ItemOp::Conflict {
+                        info: ConflictInfo {
+                            a,
+                            b,
+                            old: None,
+                            collection_a: mapping.a().href().clone(),
+                            collection_b: mapping.b().href().clone(),
+                        },
+                        mapping: mapping.clone(),
+                        mapping_uid: mapping_uid_source,
+                        deletion_completion: on_complete,
+                    }
+                }
+            }
+        }
+    }
+
+    /// Plan operations for an existing item (has previous status entry).
+    fn plan_existing_item(
+        item: ExistingItem,
+        mapping: &Arc<ResolvedMapping>,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> Option<ItemOp> {
+        let mapping_uid = MappingUidSource::Immediate(item.mapping_uid());
+        let status = item.status;
+
+        match item.current {
+            ExistingItemPresence::OnNeither => Some(ItemOp::StatusOnly(StatusOnly {
+                action: StatusAction::Clear { uid: status.uid },
+                mapping_uid,
+                on_complete,
+            })),
+            ExistingItemPresence::OnlyA { a } => {
+                Some(Self::plan_only_a(&a, status, mapping, on_complete))
+            }
+            ExistingItemPresence::OnlyB { b } => {
+                Some(Self::plan_only_b(&b, &status, mapping, on_complete))
+            }
+            ExistingItemPresence::OnBoth { a, b } => {
+                Self::plan_both(a, b, status, mapping, on_complete)
+            }
+        }
+    }
+
+    /// Plan for item existing only on A with status.
+    fn plan_only_a(
+        a: &SideState,
+        status: ItemPairStatus,
+        mapping: &Arc<ResolvedMapping>,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> ItemOp {
+        let mapping_uid = MappingUidSource::Immediate(status.mapping_uid);
+
+        if let SideState::Changed { state, data } = a {
+            if state.hash != status.hash {
+                warn!("Item deleted in B but changed in A: {}.", state.uid);
+                return ItemOp::CreateInB(CreateInB {
+                    // TODO: avoid this cloning.
+                    source_a: ItemSource {
+                        state: state.clone(),
+                        data: Some(data.clone()),
+                    },
+                    collection_b: mapping.b().href().clone(),
+                    old: Some(status.into()),
+                    mapping_uid,
+                    on_complete,
+                });
+            }
+        }
+
+        ItemOp::DeleteA(DeleteA {
+            target_a: a.to_item_ver(),
+            uid: a.state().uid.clone(),
+            mapping_uid,
+            on_complete,
+        })
+    }
+
+    /// Plan for item existing only on B with status.
+    fn plan_only_b(
+        b: &SideState,
+        status: &ItemPairStatus,
+        mapping: &Arc<ResolvedMapping>,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> ItemOp {
+        let mapping_uid = MappingUidSource::Immediate(status.mapping_uid);
+
+        if let SideState::Changed { state, data } = b {
+            if state.hash != status.hash {
+                warn!("Item deleted in A but changed in B: {}.", state.uid);
+                return ItemOp::CreateInA(CreateInA {
+                    source_b: ItemSource {
+                        // TODO: avoid this cloning.
+                        state: state.clone(),
+                        data: Some(data.clone()),
+                    },
+                    collection_a: mapping.a().href().clone(),
+                    mapping_uid,
+                    on_complete,
+                });
+            }
+        }
+
+        ItemOp::DeleteB(DeleteB {
+            target_b: b.to_item_ver(),
+            uid: b.state().uid.clone(),
+            mapping_uid,
+            on_complete,
+        })
+    }
+
+    /// Plan for item existing on both sides with status.
+    #[allow(clippy::too_many_lines)]
+    fn plan_both(
+        a: SideState,
+        b: SideState,
+        status: ItemPairStatus,
+        mapping: &Arc<ResolvedMapping>,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> Option<ItemOp> {
+        let mapping_uid = MappingUidSource::Immediate(status.mapping_uid);
+
+        match (a, b) {
+            (SideState::Unchanged { state: a }, SideState::Unchanged { state: b }) => {
+                let a_ver = a.to_item_ver();
+                let b_ver = b.to_item_ver();
+                if a_ver != status.a || b_ver != status.b {
+                    // Should not happen?
+                    Some(ItemOp::StatusOnly(StatusOnly {
+                        action: StatusAction::Update {
+                            hash: a.hash,
+                            old: StatusVersions {
+                                a: status.a,
+                                b: status.b,
+                            },
+                            new: StatusVersions { a: a_ver, b: b_ver },
+                        },
+                        mapping_uid,
+                        on_complete,
+                    }))
+                } else {
+                    None // Nothing changed on anywhere.
+                }
+            }
+
+            (SideState::Changed { state: a, data }, SideState::Unchanged { state: b }) => {
+                Some(ItemOp::UpdateB(UpdateB {
+                    source_a: ItemSource {
+                        state: a,
+                        data: Some(data),
+                    },
+                    target_b: b.to_item_ver(),
+                    old: Some(StatusVersions {
+                        a: status.a,
+                        b: status.b,
+                    }),
+                    mapping_uid,
+                    on_complete,
+                }))
+            }
+
+            (SideState::Unchanged { state: a }, SideState::Changed { state, data }) => {
+                Some(ItemOp::UpdateA(UpdateA {
+                    source_b: ItemSource {
+                        state,
+                        data: Some(data),
+                    },
+                    target_a: a.to_item_ver(),
+                    old: Some(StatusVersions {
+                        a: status.a,
+                        b: status.b,
+                    }),
+                    mapping_uid,
+                    on_complete,
+                }))
+            }
+
+            (
+                SideState::Changed {
+                    state: a,
+                    data: data_a,
+                },
+                SideState::Changed {
+                    state: b,
+                    data: data_b,
+                },
+            ) => {
+                if a.hash == b.hash {
+                    Some(ItemOp::StatusOnly(StatusOnly {
+                        action: StatusAction::Update {
+                            hash: a.hash.clone(),
+                            old: StatusVersions {
+                                a: status.a,
+                                b: status.b,
+                            },
+                            new: StatusVersions {
+                                a: a.to_item_ver(),
+                                b: b.to_item_ver(),
+                            },
+                        },
+                        mapping_uid,
+                        on_complete,
+                    }))
+                } else {
+                    Some(ItemOp::Conflict {
+                        info: ConflictInfo {
+                            a: ItemWithData {
+                                state: a,
+                                data: data_a,
+                            },
+                            b: ItemWithData {
+                                state: b,
+                                data: data_b,
+                            },
+                            old: Some(StatusVersions {
+                                a: status.a,
+                                b: status.b,
+                            }),
+                            collection_a: mapping.a().href().clone(),
+                            collection_b: mapping.b().href().clone(),
+                        },
+                        mapping: mapping.clone(),
+                        mapping_uid,
+                        deletion_completion: on_complete,
+                    })
+                }
+            }
+        }
+    }
+}
+
+/// One-way synchronisation policy (A → B).
 ///
-/// No conflicts occur as A always wins.
+/// Never conflicts occur as A always wins.
 pub struct OneWaySync;
 
 impl SyncPolicy for OneWaySync {
-    #[allow(clippy::too_many_lines)] //FIXME
     fn decide_item_action(
         &self,
-        change: ItemChange,
+        analysis: ItemAnalysis,
         mapping: &Arc<ResolvedMapping>,
         mapping_uid_source: MappingUidSource,
         on_complete: Option<&DeletionBarrier>,
     ) -> Option<ItemOp> {
         let on_complete_handle = on_complete.map(DeletionBarrier::completion_handle);
 
-        match change {
-            ItemChange::OnNeither { uid, previous } => Some(ItemOp::StatusOnly(StatusOnly {
-                action: StatusAction::Clear { uid },
-                mapping_uid: MappingUidSource::Immediate(previous.mapping_uid),
-                on_complete: on_complete_handle,
-            })),
-
-            ItemChange::OnlyA {
-                current,
-                previous: _,
-            } => {
-                match current.data {
-                    ItemDataSource::Changed(data) => Some(ItemOp::CreateInB(CreateInB {
-                        source_a: ItemSource {
-                            state: current.state,
-                            data: Some(data),
-                        },
-                        collection_b: mapping.b().href().clone(),
-                        mapping_uid: mapping_uid_source,
-                        on_complete: on_complete_handle,
-                    })),
-                    ItemDataSource::Unchanged { .. } => {
-                        Some(ItemOp::CreateInB(CreateInB {
-                            source_a: ItemSource {
-                                state: current.state,
-                                data: None, // Executor will fetch
-                            },
-                            collection_b: mapping.b().href().clone(),
-                            mapping_uid: mapping_uid_source,
-                            on_complete: on_complete_handle,
-                        }))
-                    }
-                }
-            }
-
-            ItemChange::OnlyB { current, previous } => {
-                let mapping_uid = match previous {
-                    Some(ref prev) => MappingUidSource::Immediate(prev.mapping_uid),
-                    None => mapping_uid_source,
-                };
-
-                let uid = current.state.uid.clone();
-                Some(ItemOp::DeleteB(DeleteB {
-                    target_b: current.state.into(),
-                    uid,
-                    mapping_uid,
-                    on_complete: on_complete_handle,
-                }))
-            }
-
-            ItemChange::OnBoth { a, b, previous } => {
-                match (&a.data, previous) {
-                    (ItemDataSource::Unchanged { .. }, Some(prev)) => {
-                        if b.state.etag == prev.b.etag {
-                            None
-                        } else {
-                            Some(ItemOp::UpdateB(UpdateB {
-                                source_a: ItemSource {
-                                    state: a.state,
-                                    data: None, // Will be fetched on demand
-                                },
-                                target_b: b.state.into(),
-                                old: Some(StatusVersions {
-                                    a: prev.a.clone(),
-                                    b: prev.b.clone(),
-                                }),
-                                mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
-                                on_complete: on_complete_handle,
-                            }))
-                        }
-                    }
-                    (ItemDataSource::Unchanged { .. }, None) => {
-                        // XXX: unchanged but first time seen. Should not happen!?
-                        //      our data model needs to be refined and prohibit these states.
-
-                        if a.state.hash == b.state.hash {
-                            Some(ItemOp::StatusOnly(StatusOnly {
-                                action: StatusAction::Insert {
-                                    uid: a.state.uid.clone(),
-                                    hash: a.state.hash.clone(),
-                                    versions: StatusVersions {
-                                        a: a.to_item_ver(),
-                                        b: b.to_item_ver(),
-                                    },
-                                },
-                                mapping_uid: mapping_uid_source,
-                                on_complete: on_complete_handle,
-                            }))
-                        } else {
-                            Some(ItemOp::UpdateB(UpdateB {
-                                source_a: ItemSource {
-                                    state: a.state,
-                                    data: None, // Will be fetched on demand
-                                },
-                                target_b: b.state.into(),
-                                old: None, // No previous status
-                                mapping_uid: mapping_uid_source,
-                                on_complete: on_complete_handle,
-                            }))
-                        }
-                    }
-
-                    (ItemDataSource::Changed(data_a), Some(prev)) => {
-                        Some(ItemOp::UpdateB(UpdateB {
-                            source_a: ItemSource {
-                                state: a.state,
-                                data: Some(data_a.clone()),
-                            },
-                            target_b: b.state.into(),
-                            old: Some(StatusVersions {
-                                a: prev.a.clone(),
-                                b: prev.b.clone(),
-                            }),
-                            mapping_uid: MappingUidSource::Immediate(prev.mapping_uid),
-                            on_complete: on_complete_handle,
-                        }))
-                    }
-
-                    (ItemDataSource::Changed(data_a), None) => {
-                        if a.state.hash == b.state.hash {
-                            Some(ItemOp::StatusOnly(StatusOnly {
-                                action: StatusAction::Insert {
-                                    uid: a.state.uid.clone(),
-                                    hash: a.state.hash.clone(),
-                                    versions: StatusVersions {
-                                        a: a.to_item_ver(),
-                                        b: b.to_item_ver(),
-                                    },
-                                },
-                                mapping_uid: mapping_uid_source,
-                                on_complete: on_complete_handle,
-                            }))
-                        } else {
-                            Some(ItemOp::UpdateB(UpdateB {
-                                source_a: ItemSource {
-                                    state: a.state,
-                                    data: Some(data_a.clone()),
-                                },
-                                target_b: b.state.into(),
-                                old: None, // No previous status
-                                mapping_uid: mapping_uid_source,
-                                on_complete: on_complete_handle,
-                            }))
-                        }
-                    }
-                }
+        match analysis {
+            ItemAnalysis::New(new_item) => Some(Self::plan_new_item(
+                new_item,
+                mapping,
+                mapping_uid_source,
+                on_complete_handle,
+            )),
+            ItemAnalysis::Existing(existing) => {
+                Self::plan_existing_item(existing, mapping, on_complete_handle)
             }
         }
     }
@@ -457,6 +577,160 @@ impl SyncPolicy for OneWaySync {
                     })
                 }
             }
+        }
+    }
+}
+
+impl OneWaySync {
+    /// Plan operations for a new item (no previous status entry).
+    fn plan_new_item(
+        item: NewItem,
+        mapping: &Arc<ResolvedMapping>,
+        mapping_uid_source: MappingUidSource,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> ItemOp {
+        match item {
+            NewItem::OnlyA { a } => ItemOp::CreateInB(CreateInB {
+                source_a: ItemSource::from(a),
+                collection_b: mapping.b().href().clone(),
+                old: None,
+                mapping_uid: mapping_uid_source,
+                on_complete,
+            }),
+            NewItem::OnlyB { b } => ItemOp::DeleteB(DeleteB {
+                target_b: b.to_item_ver(),
+                uid: b.state.uid.clone(),
+                mapping_uid: mapping_uid_source,
+                on_complete,
+            }),
+            NewItem::OnBoth { a, b } => {
+                if a.state.hash == b.state.hash {
+                    ItemOp::StatusOnly(StatusOnly {
+                        action: StatusAction::Insert {
+                            uid: a.state.uid.clone(),
+                            hash: a.state.hash.clone(),
+                            versions: StatusVersions {
+                                a: a.to_item_ver(),
+                                b: b.to_item_ver(),
+                            },
+                        },
+                        mapping_uid: mapping_uid_source,
+                        on_complete,
+                    })
+                } else {
+                    ItemOp::UpdateB(UpdateB {
+                        source_a: ItemSource::from(a),
+                        target_b: b.to_item_ver(),
+                        old: None,
+                        mapping_uid: mapping_uid_source,
+                        on_complete,
+                    })
+                }
+            }
+        }
+    }
+
+    /// Plan operations for an existing item (has previous status entry).
+    /// One-way sync: A always wins.
+    #[allow(clippy::too_many_lines)]
+    fn plan_existing_item(
+        item: ExistingItem,
+        mapping: &Arc<ResolvedMapping>,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> Option<ItemOp> {
+        let mapping_uid = MappingUidSource::Immediate(item.mapping_uid());
+        let status = item.status;
+
+        match item.current {
+            ExistingItemPresence::OnNeither => Some(ItemOp::StatusOnly(StatusOnly {
+                action: StatusAction::Clear { uid: status.uid },
+                mapping_uid,
+                on_complete,
+            })),
+            ExistingItemPresence::OnlyA { a } => {
+                let (state, data) = match a {
+                    SideState::Changed { state, data } => (state, Some(data)),
+                    SideState::Unchanged { state } => (state, None),
+                };
+                Some(ItemOp::CreateInB(CreateInB {
+                    source_a: ItemSource { state, data },
+                    collection_b: mapping.b().href().clone(),
+                    old: Some(status.into()),
+                    mapping_uid,
+                    on_complete,
+                }))
+            }
+            ExistingItemPresence::OnlyB { b } => Some(ItemOp::DeleteB(DeleteB {
+                target_b: b.to_item_ver(),
+                uid: b.state().uid.clone(),
+                mapping_uid,
+                on_complete,
+            })),
+            ExistingItemPresence::OnBoth { a, b } => match (a, b) {
+                // A unchanged, B unchanged: no-op if B version matches status
+                (SideState::Unchanged { state }, SideState::Unchanged { state: b }) => {
+                    if b.to_item_ver() == status.b {
+                        None
+                    } else {
+                        Some(ItemOp::UpdateB(UpdateB {
+                            source_a: ItemSource {
+                                state: state.clone(),
+                                data: None,
+                            },
+                            target_b: b.to_item_ver(),
+                            old: Some(status.into()),
+                            mapping_uid,
+                            on_complete,
+                        }))
+                    }
+                }
+
+                // A unchanged, B changed: overwrite B with A
+                (SideState::Unchanged { state }, SideState::Changed { state: b, .. }) => {
+                    Some(ItemOp::UpdateB(UpdateB {
+                        source_a: ItemSource {
+                            state: state.clone(),
+                            data: None,
+                        },
+                        target_b: b.to_item_ver(),
+                        old: Some(status.into()),
+                        mapping_uid,
+                        on_complete,
+                    }))
+                }
+
+                // A changed, same hash as B: status-only update
+                (
+                    SideState::Changed { state: a, .. },
+                    SideState::Changed { state: b, .. } | SideState::Unchanged { state: b },
+                ) if a.hash == b.hash => Some(ItemOp::StatusOnly(StatusOnly {
+                    action: StatusAction::Update {
+                        hash: a.hash.clone(),
+                        old: status.into(),
+                        new: StatusVersions {
+                            a: a.to_item_ver(),
+                            b: b.to_item_ver(),
+                        },
+                    },
+                    mapping_uid,
+                    on_complete,
+                })),
+
+                // A changed, different from B: update B with A's data
+                (
+                    SideState::Changed { state, data },
+                    SideState::Changed { state: b, .. } | SideState::Unchanged { state: b },
+                ) => Some(ItemOp::UpdateB(UpdateB {
+                    source_a: ItemSource {
+                        state: state.clone(),
+                        data: Some(data.clone()),
+                    },
+                    target_b: b.to_item_ver(),
+                    old: Some(status.into()),
+                    mapping_uid,
+                    on_complete,
+                })),
+            },
         }
     }
 }

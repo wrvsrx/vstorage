@@ -7,6 +7,7 @@ use sqlite::{Connection, ConnectionThreadSafe, OpenFlags, State};
 use crate::{
     Etag, Href,
     base::{ItemHash, ItemHashError, ItemVersion},
+    sync::plan::StatusVersions,
 };
 
 // const SCHEMA_VERSION: i64 = 3;
@@ -131,6 +132,15 @@ impl ItemPairStatus {
         match side {
             Side::A => &self.a.etag,
             Side::B => &self.b.etag,
+        }
+    }
+}
+
+impl From<ItemPairStatus> for StatusVersions {
+    fn from(value: ItemPairStatus) -> StatusVersions {
+        StatusVersions {
+            a: value.a,
+            b: value.b,
         }
     }
 }

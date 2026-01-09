@@ -381,3 +381,91 @@ async fn test_onewaysync_deletes_from_b_when_deleted_from_a() -> anyhow::Result<
 
     Ok(())
 }
+
+#[tokio::test]
+async fn test_onewaysync_recreates_item_on_b_after_deletion() -> anyhow::Result<()> {
+    let dir_a = tempdir()?;
+    let dir_b = tempdir()?;
+
+    let storage_a = Arc::new(
+        VdirStorage::builder(dir_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
+            .build(ItemKind::Calendar),
+    );
+
+    let storage_b = Arc::new(
+        VdirStorage::builder(dir_b.path().to_path_buf().try_into().unwrap())
+            .unwrap()
+            .build(ItemKind::Calendar),
+    );
+
+    let collection_name = "test-calendar";
+
+    let collection_a = storage_a.create_collection(collection_name).await?;
+    let collection_b = storage_b.create_collection(collection_name).await?;
+
+    let item_uid = "test-item-uid";
+    let item_a = minimal_icalendar_with_uid(item_uid, "Original Event")?.into();
+    let item_b = minimal_icalendar_with_uid(item_uid, "Original Event")?.into();
+
+    storage_a
+        .create_item(collection_a.href(), &item_a, CreateItemOptions::default())
+        .await?;
+
+    let item_b_version = storage_b
+        .create_item(collection_b.href(), &item_b, CreateItemOptions::default())
+        .await?;
+
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:")?);
+
+    let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
+        .with_policy(Arc::new(OneWaySync))
+        .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
+
+    // First sync to establish sync state.
+    let plan = Plan::new(pair, Some(status.clone())).await?;
+
+    let on_error = |err| panic!("Sync error: {:?}", err);
+    Executor::new(on_error)
+        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
+        .await?
+        .unwrap();
+
+    storage_b
+        .delete_item(&item_b_version.href, &item_b_version.etag)
+        .await?;
+
+    let items_b_after_delete = storage_b.get_all_items(collection_b.href()).await?;
+    assert_eq!(
+        items_b_after_delete.len(),
+        0,
+        "B should be empty after deletion"
+    );
+
+    let items_a_after_delete = storage_a.get_all_items(collection_a.href()).await?;
+    assert_eq!(items_a_after_delete.len(), 1, "A should still have item");
+
+    // Second sync should recreate item on B from A.
+    let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
+        .with_policy(Arc::new(OneWaySync))
+        .on_empty(OnEmpty::Sync)
+        .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
+    let plan = Plan::new(pair, Some(status.clone())).await?;
+
+    Executor::new(on_error)
+        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
+        .await?
+        .unwrap();
+
+    let items_a_after = storage_a.get_all_items(collection_a.href()).await?;
+    assert_eq!(items_a_after.len(), 1, "A should still have 1 item");
+
+    let items_b_after = storage_b.get_all_items(collection_b.href()).await?;
+    assert_eq!(items_b_after.len(), 1, "B should have 1 item recreated");
+
+    let item_b_after = &items_b_after[0];
+    assert_eq!(item_b_after.item.ident(), item_uid);
+    assert!(item_b_after.item.as_str().contains("Original Event"));
+
+    Ok(())
+}

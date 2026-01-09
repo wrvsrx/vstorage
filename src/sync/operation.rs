@@ -152,6 +152,8 @@ impl From<CreateInA> for ItemOp {
 pub struct CreateInB {
     pub source_a: ItemSource,
     pub collection_b: Href,
+    /// Previous versions from status database.
+    pub old: Option<StatusVersions>,
     pub mapping_uid: MappingUidSource,
     /// Optional handle to signal collection deletion barrier when this operation completes.
     pub on_complete: Option<DeletionCompletionHandle>,

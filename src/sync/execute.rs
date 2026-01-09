@@ -582,13 +582,16 @@ impl Executor {
             .create_item(&data.collection_b, &item_data, opts)
             .await
         {
-            Ok(new_b) => status.insert_item(
-                mapping_uid,
-                &item_data.ident(),
-                &item_data.hash(),
-                &data.source_a.to_item_ver(),
-                &new_b,
-            ),
+            Ok(new_b) => {
+                let hash = item_data.hash();
+                let ver_a = &data.source_a.to_item_ver();
+                if let Some(old) = data.old {
+                    // Only happens for one-way sync.
+                    status.update_item(&hash, &old.a, &old.b, ver_a, &new_b)
+                } else {
+                    status.insert_item(mapping_uid, &item_data.ident(), &hash, ver_a, &new_b)
+                }
+            }
             Err(err) => {
                 (self.on_error)(SyncError::new(
                     Operation::Item(data.clone().into()),

@@ -13,14 +13,13 @@ use crate::sync::{
     declare::{OnDelete, OnEmpty, StoragePair},
     operation::{CollectionOp, MappingUidSource, Operation, PropertyOp},
     ordering::{DeletionBarrier, completion_pair},
-    plan::items::detect_item_change,
     policy::SyncPolicy,
     status::{MappingUid, Side, StatusDatabase},
 };
 
 use super::{
     PlanError, ResolvedMapping,
-    items::{ItemForPlanning, items_for_collection},
+    items::{ExistingItem, ItemAnalysis, ItemWithData, NewItem, SideState, items_for_collection},
     property::load_and_create_property_operations,
 };
 
@@ -33,8 +32,8 @@ pub(super) struct CollectionPlanState {
     mapping_uid_source: MappingUidSource,
     deletion_barrier: Option<DeletionBarrier>,
     // Item data (buffered, algorithmically required).
-    items_a: Vec<ItemForPlanning>,
-    items_b: Vec<ItemForPlanning>,
+    items_a: Vec<SideState>,
+    items_b: Vec<SideState>,
     status_uids: Vec<String>,
     // Mapping for this collection.
     pub(super) mapping: Arc<ResolvedMapping>,
@@ -323,7 +322,7 @@ pub(super) async fn generate_next_collection_operation(
                         .items_a
                         .iter()
                         .chain(state.items_b.iter())
-                        .map(|i| i.state.uid.as_str())
+                        .map(|i| i.state().uid.as_str())
                         .chain(state.status_uids.iter().map(String::as_str))
                         .collect();
 
@@ -337,15 +336,15 @@ pub(super) async fn generate_next_collection_operation(
                 }
 
                 if let Some(uid) = all_uids.as_mut().and_then(std::iter::Iterator::next) {
-                    let item_a = state
+                    let side_a = state
                         .items_a
                         .iter()
-                        .position(|i| i.state.uid == uid)
+                        .position(|i| i.state().uid == uid)
                         .map(|pos| state.items_a.swap_remove(pos));
-                    let item_b = state
+                    let side_b = state
                         .items_b
                         .iter()
-                        .position(|i| i.state.uid == uid)
+                        .position(|i| i.state().uid == uid)
                         .map(|pos| state.items_b.swap_remove(pos));
 
                     let previous = match (status, mapping_uid_source.immediate()) {
@@ -356,15 +355,39 @@ pub(super) async fn generate_next_collection_operation(
                         _ => None,
                     };
 
-                    let change = detect_item_change(item_a, item_b, previous, uid);
-                    if let Some(item_op) = {
-                        state.policy.decide_item_action(
-                            change,
-                            &state.mapping,
-                            mapping_uid_source.clone(),
-                            state.deletion_barrier.as_ref(),
-                        )
-                    } {
+                    let analysis = match previous {
+                        None => {
+                            let a = side_a.and_then(|s| match s {
+                                SideState::Changed { state, data } => {
+                                    Some(ItemWithData { state, data })
+                                }
+                                SideState::Unchanged { .. } => None,
+                            });
+                            let b = side_b.and_then(|s| match s {
+                                SideState::Changed { state, data } => {
+                                    Some(ItemWithData { state, data })
+                                }
+                                SideState::Unchanged { .. } => None,
+                            });
+
+                            match (a, b) {
+                                (None, None) => unreachable!("Item does not exist anywhere."), // FIXME
+                                (Some(a), None) => ItemAnalysis::New(NewItem::OnlyA { a }),
+                                (None, Some(b)) => ItemAnalysis::New(NewItem::OnlyB { b }),
+                                (Some(a), Some(b)) => ItemAnalysis::New(NewItem::OnBoth { a, b }),
+                            }
+                        }
+                        Some(status) => {
+                            ItemAnalysis::Existing(ExistingItem::new(side_a, side_b, status))
+                        }
+                    };
+
+                    if let Some(item_op) = state.policy.decide_item_action(
+                        analysis,
+                        &state.mapping,
+                        mapping_uid_source.clone(),
+                        state.deletion_barrier.as_ref(),
+                    ) {
                         return Some(Ok(Operation::Item(item_op)));
                     }
                     // No operation for this UID, continue to next

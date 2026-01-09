@@ -31,7 +31,8 @@ use super::declare::StoragePair;
 
 // Re-exports.
 pub use items::{
-    ItemDataSource, ItemForPlanning, ItemSource, ItemWithData, StatusAction, StatusVersions,
+    ExistingItem, ExistingItemPresence, ItemAnalysis, ItemSource, ItemWithData, NewItem, SideState,
+    StatusAction, StatusVersions,
 };
 pub use mapping::{ResolvedCollection, ResolvedMapping};
 pub use stream::resolve_conflicts;
