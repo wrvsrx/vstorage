@@ -8,12 +8,12 @@ use std::sync::Arc;
 use tempfile::tempdir;
 use vstorage::ItemKind;
 use vstorage::base::{CreateItemOptions, Storage};
+use vstorage::sync::OneWaySync;
 use vstorage::sync::declare::OnEmpty;
 use vstorage::sync::plan::Plan;
 use vstorage::sync::{
     declare::{StoragePair, SyncedCollection},
     execute::Executor,
-    policy::OneWaySync,
     status::StatusDatabase,
 };
 use vstorage::vdir::VdirStorage;

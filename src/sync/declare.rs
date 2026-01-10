@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::{
     CollectionId, Href,
     base::Storage,
-    sync::policy::{SyncPolicy, TwoWaySync},
+    sync::{TwoWaySync, policy::SyncPolicy},
 };
 
 /// Collection declared either via its `href` or `collection_id`.

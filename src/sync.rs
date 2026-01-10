@@ -28,10 +28,14 @@ pub mod conflict;
 pub mod declare;
 mod error;
 pub mod execute;
+mod one_way;
 pub mod operation;
 pub mod ordering;
 pub mod plan;
 pub mod policy;
 pub mod status;
+mod two_way;
 
 pub use error::SyncError;
+pub use one_way::OneWaySync;
+pub use two_way::TwoWaySync;
