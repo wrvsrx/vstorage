@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.5.0
+
+- Implement one way sync mode, enabled via `StoragePair::with_mode`.
+
 ## v0.4.0
 
 - **BREAKING**: Fully normalise items when hashing for comparison. Treat fields
