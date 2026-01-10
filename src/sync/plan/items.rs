@@ -45,10 +45,7 @@ impl ItemSource {
     /// Convert to `ItemVersion` for the item state by cloning.
     #[must_use]
     pub fn to_item_ver(&self) -> ItemVersion {
-        ItemVersion {
-            href: self.state.href.clone(),
-            etag: self.state.etag.clone(),
-        }
+        self.state.version.clone()
     }
 }
 
@@ -58,26 +55,6 @@ impl std::fmt::Debug for ItemWithData {
             .field("state", &self.state)
             .field("data", &"<omitted>")
             .finish()
-    }
-}
-
-impl ItemWithData {
-    /// Create an [`ItemVersion`] from `href` and `etag` without copying.
-    #[must_use]
-    pub fn into_item_ver(self) -> ItemVersion {
-        ItemVersion {
-            href: self.state.href,
-            etag: self.state.etag,
-        }
-    }
-}
-
-impl From<ItemWithData> for ItemVersion {
-    fn from(value: ItemWithData) -> Self {
-        ItemVersion {
-            href: value.state.href,
-            etag: value.state.etag,
-        }
     }
 }
 
@@ -184,9 +161,7 @@ impl SideState {
     #[must_use]
     pub fn into_item_ver(self) -> ItemVersion {
         match self {
-            SideState::Changed { state, .. } | SideState::Unchanged { state } => {
-                state.into_item_ver()
-            }
+            SideState::Changed { state, .. } | SideState::Unchanged { state } => state.version,
         }
     }
 }
@@ -267,9 +242,8 @@ pub(crate) async fn items_for_collection(
                             Side::B => &from_status.b,
                         };
                         items.push(SideState::unchanged(ItemState {
-                            href: version.href.clone(),
+                            version: version.clone(),
                             uid: from_status.uid.clone(),
-                            etag: version.etag.clone(),
                             hash: from_status.hash.clone(),
                         }));
                         continue;
@@ -294,9 +268,8 @@ pub(crate) async fn items_for_collection(
         .map(|FetchedItem { href, item, etag }| {
             SideState::from_fetched(
                 ItemState {
-                    href,
+                    version: ItemVersion::new(href, etag),
                     uid: item.ident(),
-                    etag,
                     hash: item.hash(),
                 },
                 item,

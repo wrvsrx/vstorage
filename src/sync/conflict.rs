@@ -58,7 +58,7 @@ impl ConflictResolver for KeepAResolver {
     fn resolve_item(&self, conflict: ConflictInfo, mapping_uid: MappingUid) -> ItemOp {
         ItemOp::UpdateB(UpdateB {
             source_a: conflict.a.into(),
-            target_b: conflict.b.into(),
+            target_b: conflict.b.state.version,
             old: conflict.old,
             mapping_uid: MappingUidSource::Immediate(mapping_uid),
             on_complete: None,
@@ -94,7 +94,7 @@ impl ConflictResolver for KeepBResolver {
     fn resolve_item(&self, conflict: ConflictInfo, mapping_uid: MappingUid) -> ItemOp {
         ItemOp::UpdateA(UpdateA {
             source_b: conflict.b.into(),
-            target_a: conflict.a.into(),
+            target_a: conflict.a.state.version,
             old: conflict.old,
             mapping_uid: MappingUidSource::Immediate(mapping_uid),
             on_complete: None,

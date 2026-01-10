@@ -469,7 +469,10 @@ impl Executor {
         storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
-        debug!("Creating item in A from {}", data.source_b.state.href);
+        debug!(
+            "Creating item in A from {}",
+            data.source_b.state.version.href
+        );
 
         let mapping_uid = match data.mapping_uid.clone().resolve().await {
             Ok(uid) => uid,
@@ -485,7 +488,7 @@ impl Executor {
         let item_data = match &data.source_b.data {
             Some(d) => Cow::Borrowed(d),
             // Should only happen for one way sync.
-            None => match storage_b.get_item(&data.source_b.state.href).await {
+            None => match storage_b.get_item(&data.source_b.state.version.href).await {
                 Ok((item, _etag)) => Cow::Owned(item),
                 Err(err) => {
                     (self.on_error)(SyncError::new(
@@ -527,7 +530,10 @@ impl Executor {
         storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
-        debug!("Creating item in B from {}", data.source_a.state.href);
+        debug!(
+            "Creating item in B from {}",
+            data.source_a.state.version.href
+        );
 
         let mapping_uid = match data.mapping_uid.clone().resolve().await {
             Ok(uid) => uid,
@@ -543,7 +549,7 @@ impl Executor {
         let item_data = match &data.source_a.data {
             Some(d) => Cow::Borrowed(d),
             // Should only happen for one way sync.
-            None => match storage_a.get_item(&data.source_a.state.href).await {
+            None => match storage_a.get_item(&data.source_a.state.version.href).await {
                 Ok((item, _etag)) => Cow::Owned(item),
                 Err(err) => {
                     (self.on_error)(SyncError::new(
@@ -588,12 +594,12 @@ impl Executor {
         storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
-        debug!("Updating A from {}", data.source_b.state.href);
+        debug!("Updating A from {}", data.source_b.state.version.href);
 
         let item_data = match &data.source_b.data {
             Some(d) => Cow::Borrowed(d),
             // Should only happen for one way sync.
-            None => match storage_b.get_item(&data.source_b.state.href).await {
+            None => match storage_b.get_item(&data.source_b.state.version.href).await {
                 Ok((item, _etag)) => Cow::Owned(item),
                 Err(err) => {
                     (self.on_error)(SyncError::new(
@@ -655,12 +661,12 @@ impl Executor {
         storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
-        debug!("Updating B from {}", data.source_a.state.href);
+        debug!("Updating B from {}", data.source_a.state.version.href);
 
         let item_data = match &data.source_a.data {
             Some(d) => Cow::Borrowed(d),
             // Should only happen for one way sync.
-            None => match storage_a.get_item(&data.source_a.state.href).await {
+            None => match storage_a.get_item(&data.source_a.state.version.href).await {
                 Ok((item, _etag)) => Cow::Owned(item),
                 Err(err) => {
                     (self.on_error)(SyncError::new(

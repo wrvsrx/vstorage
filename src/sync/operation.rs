@@ -429,14 +429,14 @@ impl std::fmt::Display for ItemOp {
                 write!(
                     f,
                     "update in storage A (href: {})",
-                    inner.source_b.state.href
+                    inner.source_b.state.version.href
                 )
             }
             ItemOp::UpdateB(inner) => {
                 write!(
                     f,
                     "update in storage B (href: {})",
-                    inner.source_a.state.href
+                    inner.source_a.state.version.href
                 )
             }
             ItemOp::DeleteA(inner) => {

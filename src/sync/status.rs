@@ -78,40 +78,12 @@ impl std::fmt::Display for Side {
 /// State for an item at some point in time.
 #[derive(PartialEq, Clone, Debug)]
 pub struct ItemState {
-    /// Path to the item.
-    pub href: Href,
+    /// Version (href and etag) of the item.
+    pub version: ItemVersion,
     /// UID of the item.
     pub uid: String,
-    /// Etag of the item. See [`Etag`].
-    pub etag: Etag,
     /// Normalised hash of the item. See: [`Item::hash`](crate::base::Item::hash).
     pub hash: ItemHash,
-}
-
-impl PartialEq<ItemVersion> for ItemState {
-    fn eq(&self, other: &ItemVersion) -> bool {
-        self.href.eq(&other.href) && self.etag.eq(&other.etag)
-    }
-}
-
-impl ItemState {
-    /// Create an [`ItemVersion`] without cloning.
-    #[must_use]
-    pub fn into_item_ver(self) -> ItemVersion {
-        ItemVersion {
-            href: self.href,
-            etag: self.etag,
-        }
-    }
-}
-
-impl From<ItemState> for ItemVersion {
-    fn from(value: ItemState) -> Self {
-        ItemVersion {
-            href: value.href,
-            etag: value.etag,
-        }
-    }
 }
 
 /// Status for an item on both sides.

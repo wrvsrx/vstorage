@@ -246,8 +246,8 @@ impl TwoWaySync {
                             uid: a.state.uid.clone(),
                             hash: a.state.hash.clone(),
                             versions: StatusVersions {
-                                a: a.into_item_ver(),
-                                b: b.into_item_ver(),
+                                a: a.state.version,
+                                b: b.state.version,
                             },
                         },
                         mapping_uid: mapping_uid_source,
@@ -324,7 +324,7 @@ impl TwoWaySync {
             SideState::Changed { state, .. } | SideState::Unchanged { state } => {
                 ItemOp::DeleteA(DeleteA {
                     uid: state.uid.clone(),
-                    target_a: state.into_item_ver(),
+                    target_a: state.version,
                     mapping_uid,
                     on_complete,
                 })
@@ -357,7 +357,7 @@ impl TwoWaySync {
             SideState::Changed { state, .. } | SideState::Unchanged { state } => {
                 ItemOp::DeleteB(DeleteB {
                     uid: state.uid.clone(),
-                    target_b: state.into_item_ver(),
+                    target_b: state.version,
                     mapping_uid,
                     on_complete,
                 })
@@ -378,11 +378,7 @@ impl TwoWaySync {
 
         match (a, b) {
             (SideState::Unchanged { state: a }, SideState::Unchanged { state: b }) => {
-                if a.href != status.a.href
-                    || a.etag != status.a.etag
-                    || b.href != status.b.href
-                    || b.etag != status.b.etag
-                {
+                if a.version != status.a || b.version != status.b {
                     // Should not happen?
                     Some(ItemOp::StatusOnly(StatusOnly {
                         action: StatusAction::Update {
@@ -392,8 +388,8 @@ impl TwoWaySync {
                                 b: status.b,
                             },
                             new: StatusVersions {
-                                a: a.into_item_ver(),
-                                b: b.into_item_ver(),
+                                a: a.version,
+                                b: b.version,
                             },
                         },
                         mapping_uid,
@@ -410,7 +406,7 @@ impl TwoWaySync {
                         state: a,
                         data: Some(data),
                     },
-                    target_b: b.into_item_ver(),
+                    target_b: b.version,
                     old: Some(StatusVersions {
                         a: status.a,
                         b: status.b,
@@ -426,7 +422,7 @@ impl TwoWaySync {
                         state,
                         data: Some(data),
                     },
-                    target_a: a.into_item_ver(),
+                    target_a: a.version,
                     old: Some(StatusVersions {
                         a: status.a,
                         b: status.b,
@@ -455,8 +451,8 @@ impl TwoWaySync {
                                 b: status.b,
                             },
                             new: StatusVersions {
-                                a: a.into_item_ver(),
-                                b: b.into_item_ver(),
+                                a: a.version,
+                                b: b.version,
                             },
                         },
                         mapping_uid,
@@ -604,7 +600,7 @@ impl OneWaySync {
             }),
             NewItem::OnlyB { b } => ItemOp::DeleteB(DeleteB {
                 uid: b.state.uid.clone(),
-                target_b: b.into_item_ver(),
+                target_b: b.state.version,
                 mapping_uid: mapping_uid_source,
                 on_complete,
             }),
@@ -615,8 +611,8 @@ impl OneWaySync {
                             uid: a.state.uid.clone(),
                             hash: a.state.hash.clone(),
                             versions: StatusVersions {
-                                a: a.into_item_ver(),
-                                b: b.into_item_ver(),
+                                a: a.state.version,
+                                b: b.state.version,
                             },
                         },
                         mapping_uid: mapping_uid_source,
@@ -625,7 +621,7 @@ impl OneWaySync {
                 } else {
                     ItemOp::UpdateB(UpdateB {
                         source_a: ItemSource::from(a),
-                        target_b: b.into_item_ver(),
+                        target_b: b.state.version,
                         old: None,
                         mapping_uid: mapping_uid_source,
                         on_complete,
@@ -674,7 +670,7 @@ impl OneWaySync {
             ExistingItemPresence::OnBoth { a, b } => match (a, b) {
                 // A unchanged, B unchanged: no-op if B version matches status
                 (SideState::Unchanged { state }, SideState::Unchanged { state: b }) => {
-                    let ver_b = b.into_item_ver();
+                    let ver_b = b.version;
                     if ver_b == status.b {
                         None
                     } else {
@@ -692,7 +688,7 @@ impl OneWaySync {
                 (SideState::Unchanged { state }, SideState::Changed { state: b, .. }) => {
                     Some(ItemOp::UpdateB(UpdateB {
                         source_a: ItemSource { state, data: None },
-                        target_b: b.into_item_ver(),
+                        target_b: b.version,
                         old: Some(status.into()),
                         mapping_uid,
                         on_complete,
@@ -708,8 +704,8 @@ impl OneWaySync {
                         hash: a.hash.clone(),
                         old: status.into(),
                         new: StatusVersions {
-                            a: a.into_item_ver(),
-                            b: b.into_item_ver(),
+                            a: a.version,
+                            b: b.version,
                         },
                     },
                     mapping_uid,
@@ -725,7 +721,7 @@ impl OneWaySync {
                         state,
                         data: Some(data),
                     },
-                    target_b: b.into_item_ver(),
+                    target_b: b.version,
                     old: Some(status.into()),
                     mapping_uid,
                     on_complete,

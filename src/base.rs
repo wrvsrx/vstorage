@@ -226,7 +226,7 @@ impl Collection {
 pub struct ItemVersion {
     /// Path to the item.
     pub href: Href,
-    /// Etag for the item.
+    /// Etag for the item. See [`Etag`].
     pub etag: Etag,
 }
 
