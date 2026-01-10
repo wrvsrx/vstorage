@@ -306,25 +306,24 @@ impl Executor {
         // FIXME: clean up this clone.
         let op_for_error = op.clone();
 
-        #[allow(clippy::match_same_arms)]
         let _deletion_completion = match &mut op {
             PropertyOp::Write {
                 deletion_completion,
                 ..
-            } => deletion_completion.take(),
-            PropertyOp::Delete {
+            }
+            | PropertyOp::Delete {
                 deletion_completion,
                 ..
-            } => deletion_completion.take(),
-            PropertyOp::ClearStatus {
+            }
+            | PropertyOp::ClearStatus {
                 deletion_completion,
                 ..
-            } => deletion_completion.take(),
-            PropertyOp::UpdateStatus {
+            }
+            | PropertyOp::UpdateStatus {
                 deletion_completion,
                 ..
-            } => deletion_completion.take(),
-            PropertyOp::PropertyConflict {
+            }
+            | PropertyOp::PropertyConflict {
                 deletion_completion,
                 ..
             } => deletion_completion.take(),
