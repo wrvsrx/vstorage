@@ -42,10 +42,13 @@ impl From<ItemWithData> for ItemSource {
 }
 
 impl ItemSource {
-    /// Convert to `ItemVersion` for the item state.
+    /// Convert to `ItemVersion` for the item state by cloning.
     #[must_use]
     pub fn to_item_ver(&self) -> ItemVersion {
-        self.state.to_item_ver()
+        ItemVersion {
+            href: self.state.href.clone(),
+            etag: self.state.etag.clone(),
+        }
     }
 }
 
@@ -59,12 +62,12 @@ impl std::fmt::Debug for ItemWithData {
 }
 
 impl ItemWithData {
-    /// Create an [`ItemVersion`] by copying the `href` and `etag`.
+    /// Create an [`ItemVersion`] from `href` and `etag` without copying.
     #[must_use]
-    pub fn to_item_ver(&self) -> ItemVersion {
+    pub fn into_item_ver(self) -> ItemVersion {
         ItemVersion {
-            href: self.state.href.clone(),
-            etag: self.state.etag.clone(),
+            href: self.state.href,
+            etag: self.state.etag,
         }
     }
 }
@@ -177,10 +180,14 @@ impl SideState {
         }
     }
 
-    /// Convert to `ItemVersion`.
+    /// Convert to `ItemVersion` without copying.
     #[must_use]
-    pub fn to_item_ver(&self) -> ItemVersion {
-        self.state().to_item_ver()
+    pub fn into_item_ver(self) -> ItemVersion {
+        match self {
+            SideState::Changed { state, .. } | SideState::Unchanged { state } => {
+                state.into_item_ver()
+            }
+        }
     }
 }
 

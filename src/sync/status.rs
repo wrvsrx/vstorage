@@ -95,12 +95,12 @@ impl PartialEq<ItemVersion> for ItemState {
 }
 
 impl ItemState {
-    /// Create an [`ItemVersion`] by copying the `href` and `etag`.
+    /// Create an [`ItemVersion`] without cloning.
     #[must_use]
-    pub fn to_item_ver(&self) -> ItemVersion {
+    pub fn into_item_ver(self) -> ItemVersion {
         ItemVersion {
-            href: self.href.clone(),
-            etag: self.etag.clone(),
+            href: self.href,
+            etag: self.etag,
         }
     }
 }

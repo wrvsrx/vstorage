@@ -246,8 +246,8 @@ impl TwoWaySync {
                             uid: a.state.uid.clone(),
                             hash: a.state.hash.clone(),
                             versions: StatusVersions {
-                                a: a.to_item_ver(),
-                                b: b.to_item_ver(),
+                                a: a.into_item_ver(),
+                                b: b.into_item_ver(),
                             },
                         },
                         mapping_uid: mapping_uid_source,
@@ -287,10 +287,10 @@ impl TwoWaySync {
                 on_complete,
             })),
             ExistingItemPresence::OnlyA { a } => {
-                Some(Self::plan_only_a(&a, status, mapping, on_complete))
+                Some(Self::plan_only_a(a, status, mapping, on_complete))
             }
             ExistingItemPresence::OnlyB { b } => {
-                Some(Self::plan_only_b(&b, &status, mapping, on_complete))
+                Some(Self::plan_only_b(b, &status, mapping, on_complete))
             }
             ExistingItemPresence::OnBoth { a, b } => {
                 Self::plan_both(a, b, status, mapping, on_complete)
@@ -300,69 +300,69 @@ impl TwoWaySync {
 
     /// Plan for item existing only on A with status.
     fn plan_only_a(
-        a: &SideState,
+        a: SideState,
         status: ItemPairStatus,
         mapping: &Arc<ResolvedMapping>,
         on_complete: Option<DeletionCompletionHandle>,
     ) -> ItemOp {
         let mapping_uid = MappingUidSource::Immediate(status.mapping_uid);
 
-        if let SideState::Changed { state, data } = a {
-            if state.hash != status.hash {
+        match a {
+            SideState::Changed { state, data } if state.hash != status.hash => {
                 warn!("Item deleted in B but changed in A: {}.", state.uid);
-                return ItemOp::CreateInB(CreateInB {
-                    // TODO: avoid this cloning.
+                ItemOp::CreateInB(CreateInB {
                     source_a: ItemSource {
-                        state: state.clone(),
-                        data: Some(data.clone()),
+                        state,
+                        data: Some(data),
                     },
                     collection_b: mapping.b().href().clone(),
                     old: Some(status.into()),
                     mapping_uid,
                     on_complete,
-                });
+                })
+            }
+            SideState::Changed { state, .. } | SideState::Unchanged { state } => {
+                ItemOp::DeleteA(DeleteA {
+                    uid: state.uid.clone(),
+                    target_a: state.into_item_ver(),
+                    mapping_uid,
+                    on_complete,
+                })
             }
         }
-
-        ItemOp::DeleteA(DeleteA {
-            target_a: a.to_item_ver(),
-            uid: a.state().uid.clone(),
-            mapping_uid,
-            on_complete,
-        })
     }
 
     /// Plan for item existing only on B with status.
     fn plan_only_b(
-        b: &SideState,
+        b: SideState,
         status: &ItemPairStatus,
         mapping: &Arc<ResolvedMapping>,
         on_complete: Option<DeletionCompletionHandle>,
     ) -> ItemOp {
         let mapping_uid = MappingUidSource::Immediate(status.mapping_uid);
 
-        if let SideState::Changed { state, data } = b {
-            if state.hash != status.hash {
+        match b {
+            SideState::Changed { state, data } if state.hash != status.hash => {
                 warn!("Item deleted in A but changed in B: {}.", state.uid);
-                return ItemOp::CreateInA(CreateInA {
+                ItemOp::CreateInA(CreateInA {
                     source_b: ItemSource {
-                        // TODO: avoid this cloning.
-                        state: state.clone(),
-                        data: Some(data.clone()),
+                        state,
+                        data: Some(data),
                     },
                     collection_a: mapping.a().href().clone(),
                     mapping_uid,
                     on_complete,
-                });
+                })
+            }
+            SideState::Changed { state, .. } | SideState::Unchanged { state } => {
+                ItemOp::DeleteB(DeleteB {
+                    uid: state.uid.clone(),
+                    target_b: state.into_item_ver(),
+                    mapping_uid,
+                    on_complete,
+                })
             }
         }
-
-        ItemOp::DeleteB(DeleteB {
-            target_b: b.to_item_ver(),
-            uid: b.state().uid.clone(),
-            mapping_uid,
-            on_complete,
-        })
     }
 
     /// Plan for item existing on both sides with status.
@@ -378,18 +378,23 @@ impl TwoWaySync {
 
         match (a, b) {
             (SideState::Unchanged { state: a }, SideState::Unchanged { state: b }) => {
-                let a_ver = a.to_item_ver();
-                let b_ver = b.to_item_ver();
-                if a_ver != status.a || b_ver != status.b {
+                if a.href != status.a.href
+                    || a.etag != status.a.etag
+                    || b.href != status.b.href
+                    || b.etag != status.b.etag
+                {
                     // Should not happen?
                     Some(ItemOp::StatusOnly(StatusOnly {
                         action: StatusAction::Update {
-                            hash: a.hash,
+                            hash: a.hash.clone(),
                             old: StatusVersions {
                                 a: status.a,
                                 b: status.b,
                             },
-                            new: StatusVersions { a: a_ver, b: b_ver },
+                            new: StatusVersions {
+                                a: a.into_item_ver(),
+                                b: b.into_item_ver(),
+                            },
                         },
                         mapping_uid,
                         on_complete,
@@ -405,7 +410,7 @@ impl TwoWaySync {
                         state: a,
                         data: Some(data),
                     },
-                    target_b: b.to_item_ver(),
+                    target_b: b.into_item_ver(),
                     old: Some(StatusVersions {
                         a: status.a,
                         b: status.b,
@@ -421,7 +426,7 @@ impl TwoWaySync {
                         state,
                         data: Some(data),
                     },
-                    target_a: a.to_item_ver(),
+                    target_a: a.into_item_ver(),
                     old: Some(StatusVersions {
                         a: status.a,
                         b: status.b,
@@ -450,8 +455,8 @@ impl TwoWaySync {
                                 b: status.b,
                             },
                             new: StatusVersions {
-                                a: a.to_item_ver(),
-                                b: b.to_item_ver(),
+                                a: a.into_item_ver(),
+                                b: b.into_item_ver(),
                             },
                         },
                         mapping_uid,
@@ -598,8 +603,8 @@ impl OneWaySync {
                 on_complete,
             }),
             NewItem::OnlyB { b } => ItemOp::DeleteB(DeleteB {
-                target_b: b.to_item_ver(),
                 uid: b.state.uid.clone(),
+                target_b: b.into_item_ver(),
                 mapping_uid: mapping_uid_source,
                 on_complete,
             }),
@@ -610,8 +615,8 @@ impl OneWaySync {
                             uid: a.state.uid.clone(),
                             hash: a.state.hash.clone(),
                             versions: StatusVersions {
-                                a: a.to_item_ver(),
-                                b: b.to_item_ver(),
+                                a: a.into_item_ver(),
+                                b: b.into_item_ver(),
                             },
                         },
                         mapping_uid: mapping_uid_source,
@@ -620,7 +625,7 @@ impl OneWaySync {
                 } else {
                     ItemOp::UpdateB(UpdateB {
                         source_a: ItemSource::from(a),
-                        target_b: b.to_item_ver(),
+                        target_b: b.into_item_ver(),
                         old: None,
                         mapping_uid: mapping_uid_source,
                         on_complete,
@@ -661,23 +666,21 @@ impl OneWaySync {
                 }))
             }
             ExistingItemPresence::OnlyB { b } => Some(ItemOp::DeleteB(DeleteB {
-                target_b: b.to_item_ver(),
                 uid: b.state().uid.clone(),
+                target_b: b.into_item_ver(),
                 mapping_uid,
                 on_complete,
             })),
             ExistingItemPresence::OnBoth { a, b } => match (a, b) {
                 // A unchanged, B unchanged: no-op if B version matches status
                 (SideState::Unchanged { state }, SideState::Unchanged { state: b }) => {
-                    if b.to_item_ver() == status.b {
+                    let ver_b = b.into_item_ver();
+                    if ver_b == status.b {
                         None
                     } else {
                         Some(ItemOp::UpdateB(UpdateB {
-                            source_a: ItemSource {
-                                state: state.clone(),
-                                data: None,
-                            },
-                            target_b: b.to_item_ver(),
+                            source_a: ItemSource { state, data: None },
+                            target_b: ver_b,
                             old: Some(status.into()),
                             mapping_uid,
                             on_complete,
@@ -688,11 +691,8 @@ impl OneWaySync {
                 // A unchanged, B changed: overwrite B with A
                 (SideState::Unchanged { state }, SideState::Changed { state: b, .. }) => {
                     Some(ItemOp::UpdateB(UpdateB {
-                        source_a: ItemSource {
-                            state: state.clone(),
-                            data: None,
-                        },
-                        target_b: b.to_item_ver(),
+                        source_a: ItemSource { state, data: None },
+                        target_b: b.into_item_ver(),
                         old: Some(status.into()),
                         mapping_uid,
                         on_complete,
@@ -708,8 +708,8 @@ impl OneWaySync {
                         hash: a.hash.clone(),
                         old: status.into(),
                         new: StatusVersions {
-                            a: a.to_item_ver(),
-                            b: b.to_item_ver(),
+                            a: a.into_item_ver(),
+                            b: b.into_item_ver(),
                         },
                     },
                     mapping_uid,
@@ -722,10 +722,10 @@ impl OneWaySync {
                     SideState::Changed { state: b, .. } | SideState::Unchanged { state: b },
                 ) => Some(ItemOp::UpdateB(UpdateB {
                     source_a: ItemSource {
-                        state: state.clone(),
-                        data: Some(data.clone()),
+                        state,
+                        data: Some(data),
                     },
-                    target_b: b.to_item_ver(),
+                    target_b: b.into_item_ver(),
                     old: Some(status.into()),
                     mapping_uid,
                     on_complete,
