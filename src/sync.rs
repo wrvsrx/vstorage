@@ -28,7 +28,7 @@ pub mod conflict;
 pub mod declare;
 mod error;
 pub mod execute;
-pub mod mode;
+mod mode;
 mod one_way;
 pub mod operation;
 pub mod ordering;
@@ -37,5 +37,6 @@ pub mod status;
 mod two_way;
 
 pub use error::SyncError;
+pub use mode::Mode;
 pub use one_way::OneWaySync;
 pub use two_way::TwoWaySync;
