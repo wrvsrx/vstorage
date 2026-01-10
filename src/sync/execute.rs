@@ -4,7 +4,7 @@
 
 //! See [`Executor`] as the main type in this module.
 
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use futures_util::stream::{Stream, StreamExt, TryStreamExt};
 use log::{debug, error, warn};
@@ -14,7 +14,7 @@ use crate::{
     base::{CreateItemOptions, ItemVersion, Storage},
     disco::DiscoveredCollection,
     sync::{
-        operation::{CreateInA, CreateInB, StatusOnly},
+        operation::{CreateInA, CreateInB, DeleteA, DeleteB, StatusOnly, UpdateA, UpdateB},
         ordering::CompletionDroppedError,
     },
 };
@@ -179,7 +179,7 @@ impl Executor {
                         Ok(())
                     }
                     Err(err) => {
-                        (self.on_error)(SyncError::new(Operation::Collection(op.clone()), err));
+                        (self.on_error)(SyncError::new(Operation::Collection(op), err));
                         Ok(())
                     }
                 }
@@ -195,7 +195,7 @@ impl Executor {
                     Ok(())
                 }
                 Err(err) => {
-                    (self.on_error)(SyncError::new(Operation::Collection(op.clone()), err));
+                    (self.on_error)(SyncError::new(Operation::Collection(op), err));
                     Ok(())
                 }
             },
@@ -212,7 +212,7 @@ impl Executor {
                     Side::B => (storage_b, mapping.b().href()),
                 };
                 if let Err(err) = delete_collection(href, status, storage, *mapping_uid).await? {
-                    (self.on_error)(SyncError::new(Operation::Collection(op.clone()), err));
+                    (self.on_error)(SyncError::new(Operation::Collection(op), err));
                 }
                 Ok(())
             }
@@ -261,15 +261,15 @@ impl Executor {
                     .await
             }
             ItemOp::UpdateA(data) => {
-                self.execute_update_a(&data, storage_a, storage_b, status)
+                self.execute_update_a(data, storage_a, storage_b, status)
                     .await
             }
             ItemOp::UpdateB(data) => {
-                self.execute_update_b(&data, storage_a, storage_b, status)
+                self.execute_update_b(data, storage_a, storage_b, status)
                     .await
             }
-            ItemOp::DeleteA(data) => self.execute_delete_a(&data, storage_a, status).await,
-            ItemOp::DeleteB(data) => self.execute_delete_b(&data, storage_b, status).await,
+            ItemOp::DeleteA(data) => self.execute_delete_a(data, storage_a, status).await,
+            ItemOp::DeleteB(data) => self.execute_delete_b(data, storage_b, status).await,
             ItemOp::Conflict {
                 info,
                 mapping,
@@ -483,10 +483,10 @@ impl Executor {
         };
 
         let item_data = match &data.source_b.data {
-            Some(d) => d.clone(),
+            Some(d) => Cow::Borrowed(d),
             // Should only happen for one way sync.
             None => match storage_b.get_item(&data.source_b.state.href).await {
-                Ok((item, _etag)) => item,
+                Ok((item, _etag)) => Cow::Owned(item),
                 Err(err) => {
                     (self.on_error)(SyncError::new(
                         Operation::Item(ItemOp::CreateInA(data)),
@@ -511,7 +511,7 @@ impl Executor {
             ),
             Err(err) => {
                 (self.on_error)(SyncError::new(
-                    Operation::Item(data.clone().into()),
+                    Operation::Item(data.into()),
                     ExecutionError::Storage(err),
                 ));
                 Ok(())
@@ -541,10 +541,10 @@ impl Executor {
         };
 
         let item_data = match &data.source_a.data {
-            Some(d) => d.clone(),
+            Some(d) => Cow::Borrowed(d),
             // Should only happen for one way sync.
             None => match storage_a.get_item(&data.source_a.state.href).await {
-                Ok((item, _etag)) => item,
+                Ok((item, _etag)) => Cow::Owned(item),
                 Err(err) => {
                     (self.on_error)(SyncError::new(
                         Operation::Item(ItemOp::CreateInB(data)),
@@ -572,7 +572,7 @@ impl Executor {
             }
             Err(err) => {
                 (self.on_error)(SyncError::new(
-                    Operation::Item(data.clone().into()),
+                    Operation::Item(data.into()),
                     ExecutionError::Storage(err),
                 ));
                 Ok(())
@@ -583,7 +583,7 @@ impl Executor {
     /// Execute [`UpdateA`] operation.
     async fn execute_update_a(
         &self,
-        data: &super::operation::UpdateA,
+        data: UpdateA,
         storage_a: &dyn Storage,
         storage_b: &dyn Storage,
         status: &StatusDatabase,
@@ -591,13 +591,13 @@ impl Executor {
         debug!("Updating A from {}", data.source_b.state.href);
 
         let item_data = match &data.source_b.data {
-            Some(d) => d.clone(),
+            Some(d) => Cow::Borrowed(d),
             // Should only happen for one way sync.
             None => match storage_b.get_item(&data.source_b.state.href).await {
-                Ok((item, _etag)) => item,
+                Ok((item, _etag)) => Cow::Owned(item),
                 Err(err) => {
                     (self.on_error)(SyncError::new(
-                        Operation::Item(ItemOp::UpdateA(data.clone())),
+                        Operation::Item(ItemOp::UpdateA(data)),
                         ExecutionError::Storage(err),
                     ));
                     return Ok(());
@@ -622,7 +622,7 @@ impl Executor {
                         Ok(uid) => uid,
                         Err(err) => {
                             (self.on_error)(SyncError::new(
-                                Operation::Item(ItemOp::UpdateA(data.clone())),
+                                Operation::Item(ItemOp::UpdateA(data)),
                                 err.into(),
                             ));
                             return Ok(());
@@ -639,7 +639,7 @@ impl Executor {
             }
             Err(err) => {
                 (self.on_error)(SyncError::new(
-                    Operation::Item(data.clone().into()),
+                    Operation::Item(data.into()),
                     ExecutionError::Storage(err),
                 ));
                 Ok(())
@@ -650,7 +650,7 @@ impl Executor {
     /// Execute [`UpdateB`] operation.
     async fn execute_update_b(
         &self,
-        data: &super::operation::UpdateB,
+        data: UpdateB,
         storage_a: &dyn Storage,
         storage_b: &dyn Storage,
         status: &StatusDatabase,
@@ -658,13 +658,13 @@ impl Executor {
         debug!("Updating B from {}", data.source_a.state.href);
 
         let item_data = match &data.source_a.data {
-            Some(d) => d.clone(),
+            Some(d) => Cow::Borrowed(d),
             // Should only happen for one way sync.
             None => match storage_a.get_item(&data.source_a.state.href).await {
-                Ok((item, _etag)) => item,
+                Ok((item, _etag)) => Cow::Owned(item),
                 Err(err) => {
                     (self.on_error)(SyncError::new(
-                        Operation::Item(ItemOp::UpdateB(data.clone())),
+                        Operation::Item(ItemOp::UpdateB(data)),
                         ExecutionError::Storage(err),
                     ));
                     return Ok(());
@@ -689,7 +689,7 @@ impl Executor {
                         Ok(uid) => uid,
                         Err(err) => {
                             (self.on_error)(SyncError::new(
-                                Operation::Item(ItemOp::UpdateB(data.clone())),
+                                Operation::Item(ItemOp::UpdateB(data)),
                                 err.into(),
                             ));
                             return Ok(());
@@ -706,7 +706,7 @@ impl Executor {
             }
             Err(err) => {
                 (self.on_error)(SyncError::new(
-                    Operation::Item(data.clone().into()),
+                    Operation::Item(data.into()),
                     ExecutionError::Storage(err),
                 ));
                 Ok(())
@@ -717,7 +717,7 @@ impl Executor {
     /// Execute [`DeleteA`] operation.
     async fn execute_delete_a(
         &self,
-        data: &super::operation::DeleteA,
+        data: DeleteA,
         storage_a: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
@@ -731,10 +731,7 @@ impl Executor {
                 let mapping_uid = match data.mapping_uid.clone().resolve().await {
                     Ok(uid) => uid,
                     Err(err) => {
-                        (self.on_error)(SyncError::new(
-                            Operation::Item(data.clone().into()),
-                            err.into(),
-                        ));
+                        (self.on_error)(SyncError::new(Operation::Item(data.into()), err.into()));
                         return Ok(());
                     }
                 };
@@ -742,7 +739,7 @@ impl Executor {
             }
             Err(err) => {
                 (self.on_error)(SyncError::new(
-                    Operation::Item(data.clone().into()),
+                    Operation::Item(data.into()),
                     ExecutionError::Storage(err),
                 ));
                 Ok(())
@@ -753,7 +750,7 @@ impl Executor {
     /// Execute [`DeleteB`] operation.
     async fn execute_delete_b(
         &self,
-        data: &super::operation::DeleteB,
+        data: DeleteB,
         storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
@@ -767,10 +764,7 @@ impl Executor {
                 let mapping_uid = match data.mapping_uid.clone().resolve().await {
                     Ok(uid) => uid,
                     Err(err) => {
-                        (self.on_error)(SyncError::new(
-                            Operation::Item(data.clone().into()),
-                            err.into(),
-                        ));
+                        (self.on_error)(SyncError::new(Operation::Item(data.into()), err.into()));
                         return Ok(());
                     }
                 };
@@ -778,7 +772,7 @@ impl Executor {
             }
             Err(err) => {
                 (self.on_error)(SyncError::new(
-                    Operation::Item(data.clone().into()),
+                    Operation::Item(data.into()),
                     ExecutionError::Storage(err),
                 ));
                 Ok(())
