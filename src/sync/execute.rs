@@ -303,9 +303,6 @@ impl Executor {
         storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
-        // FIXME: clean up this clone.
-        let op_for_error = op.clone();
-
         let _deletion_completion = match &mut op {
             PropertyOp::Write {
                 deletion_completion,
@@ -331,7 +328,7 @@ impl Executor {
 
         // Note: _deletion_completion will be automatically dropped at the end of this function,
         // signaling completion even on error.
-        match op {
+        match &op {
             PropertyOp::Write {
                 property,
                 value,
@@ -346,24 +343,18 @@ impl Executor {
                     Side::A => (storage_a, href_a),
                     Side::B => (storage_b, href_b),
                 };
-                if let Err(err) = storage.set_property(href, property, &value).await {
-                    (self.on_error)(SyncError::new(
-                        Operation::Property(op_for_error),
-                        err.into(),
-                    ));
+                if let Err(err) = storage.set_property(href, *property, value).await {
+                    (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
                     Ok(())
                 } else {
                     let mapping_uid = match mapping_uid.clone().resolve().await {
                         Ok(uid) => uid,
                         Err(err) => {
-                            (self.on_error)(SyncError::new(
-                                Operation::Property(op_for_error),
-                                err.into(),
-                            ));
+                            (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
                             return Ok(());
                         }
                     };
-                    status.set_property(mapping_uid, href_a, href_b, property.name(), &value)
+                    status.set_property(mapping_uid, href_a, href_b, property.name(), value)
                 }
             }
             PropertyOp::Delete {
@@ -379,20 +370,14 @@ impl Executor {
                     Side::A => (storage_a, href_a),
                     Side::B => (storage_b, href_b),
                 };
-                if let Err(err) = storage.unset_property(href, property).await {
-                    (self.on_error)(SyncError::new(
-                        Operation::Property(op_for_error),
-                        err.into(),
-                    ));
+                if let Err(err) = storage.unset_property(href, *property).await {
+                    (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
                     Ok(())
                 } else {
                     let mapping_uid = match mapping_uid.clone().resolve().await {
                         Ok(uid) => uid,
                         Err(err) => {
-                            (self.on_error)(SyncError::new(
-                                Operation::Property(op_for_error),
-                                err.into(),
-                            ));
+                            (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
                             return Ok(());
                         }
                     };
@@ -410,10 +395,7 @@ impl Executor {
                 let mapping_uid = match mapping_uid.clone().resolve().await {
                     Ok(uid) => uid,
                     Err(err) => {
-                        (self.on_error)(SyncError::new(
-                            Operation::Property(op_for_error),
-                            err.into(),
-                        ));
+                        (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
                         return Ok(());
                     }
                 };
@@ -431,14 +413,11 @@ impl Executor {
                 let mapping_uid = match mapping_uid.clone().resolve().await {
                     Ok(uid) => uid,
                     Err(err) => {
-                        (self.on_error)(SyncError::new(
-                            Operation::Property(op_for_error),
-                            err.into(),
-                        ));
+                        (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
                         return Ok(());
                     }
                 };
-                status.set_property(mapping_uid, href_a, href_b, property.name(), &value)
+                status.set_property(mapping_uid, href_a, href_b, property.name(), value)
             }
             PropertyOp::PropertyConflict { property, .. } => {
                 // TODO: should call on_error
