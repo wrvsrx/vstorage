@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use log::warn;
 
-use crate::sync::{policy::SyncPolicy, status::ItemPairStatus};
+use crate::sync::{mode::Mode, status::ItemPairStatus};
 
 use super::{
     conflict::ConflictInfo,
@@ -22,12 +22,12 @@ use super::{
     status::{MappingUid, Side},
 };
 
-/// Two-way bidirectional synchronisation policy.
+/// Two-way bidirectional synchronisation mode.
 ///
-/// Default policy. Implements the two way synchronisation behavior.
+/// Default mode. Implements the two way synchronisation behavior.
 pub struct TwoWaySync;
 
-impl SyncPolicy for TwoWaySync {
+impl Mode for TwoWaySync {
     fn decide_item_action(
         &self,
         analysis: ItemAnalysis,

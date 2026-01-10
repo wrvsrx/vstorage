@@ -11,9 +11,9 @@ use log::warn;
 
 use crate::sync::{
     declare::{OnDelete, OnEmpty, StoragePair},
+    mode::Mode,
     operation::{CollectionOp, MappingUidSource, Operation, PropertyOp},
     ordering::{DeletionBarrier, completion_pair},
-    policy::SyncPolicy,
     status::{MappingUid, Side, StatusDatabase},
 };
 
@@ -26,6 +26,7 @@ use super::{
 /// State for a single collection's operation generation.
 pub(super) struct CollectionPlanState {
     phase: CollectionPhase,
+    mode: Arc<dyn Mode>,
     // Collection operation state.
     collection_op: Option<CollectionOp>,
     collection_deletion: Option<CollectionOp>,
@@ -37,8 +38,6 @@ pub(super) struct CollectionPlanState {
     status_uids: Vec<String>,
     // Mapping for this collection.
     pub(super) mapping: Arc<ResolvedMapping>,
-    // Synchronization policy.
-    policy: Arc<dyn SyncPolicy>,
 }
 
 impl CollectionPlanState {
@@ -282,7 +281,7 @@ pub(super) async fn create_collection_plan(
         items_b,
         status_uids,
         mapping,
-        policy: pair.policy.clone(),
+        mode: pair.mode.clone(),
     }))
 }
 
@@ -382,7 +381,7 @@ pub(super) async fn generate_next_collection_operation(
                         }
                     };
 
-                    if let Some(item_op) = state.policy.decide_item_action(
+                    if let Some(item_op) = state.mode.decide_item_action(
                         analysis,
                         &state.mapping,
                         mapping_uid_source.clone(),
@@ -411,7 +410,7 @@ pub(super) async fn generate_next_collection_operation(
                         pair,
                         status,
                         state.deletion_barrier.as_ref(),
-                        &*state.policy,
+                        &*state.mode,
                     )
                     .await
                     {

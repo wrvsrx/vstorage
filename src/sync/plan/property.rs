@@ -14,9 +14,9 @@ use crate::{
     base::Property,
     sync::{
         declare::StoragePair,
+        mode::Mode,
         operation::PropertyOp,
         ordering::DeletionBarrier,
-        policy::SyncPolicy,
         status::{MappingUid, StatusDatabase},
     },
 };
@@ -54,14 +54,14 @@ pub(crate) fn detect_property_change(
     }
 }
 
-/// Load properties and create property operations using policy-based approach.
+/// Load properties and create property operations using mode-based approach.
 pub(crate) async fn load_and_create_property_operations(
     mapping: &Arc<ResolvedMapping>,
     mapping_uid: Option<MappingUid>,
     pair: &StoragePair,
     status: Option<&StatusDatabase>,
     deletion_completion: Option<&DeletionBarrier>,
-    policy: &dyn SyncPolicy,
+    mode: &dyn Mode,
 ) -> Result<Vec<PropertyOp>, PlanError> {
     let (props_a, props_b) = match tokio::try_join!(
         pair.storage_a().list_properties(mapping.a().href()),
@@ -112,7 +112,7 @@ pub(crate) async fn load_and_create_property_operations(
             detect_property_change(property, from_a, from_b, from_status)
         })
         .filter_map(|change| {
-            policy.decide_property_action(change, mapping, mapping_uid, deletion_completion)
+            mode.decide_property_action(change, mapping, mapping_uid, deletion_completion)
         })
         .collect();
 

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::{
     CollectionId, Href,
     base::Storage,
-    sync::{TwoWaySync, policy::SyncPolicy},
+    sync::{TwoWaySync, mode::Mode},
 };
 
 /// Collection declared either via its `href` or `collection_id`.
@@ -95,7 +95,7 @@ pub struct StoragePair {
     pub(super) all_from_b: bool,
     pub(super) on_empty: OnEmpty,
     pub(super) on_delete: OnDelete,
-    pub(super) policy: Arc<dyn SyncPolicy>,
+    pub(super) mode: Arc<dyn Mode>,
 }
 
 impl StoragePair {
@@ -113,7 +113,7 @@ impl StoragePair {
             all_from_b: false,
             on_empty: OnEmpty::Skip,
             on_delete: OnDelete::Sync,
-            policy: Arc::new(TwoWaySync),
+            mode: Arc::new(TwoWaySync),
         }
     }
 
@@ -171,12 +171,12 @@ impl StoragePair {
         self
     }
 
-    /// Set the synchronization policy.
+    /// Set the synchronization mode.
     ///
     /// By default, [`TwoWaySync`] is used.
     #[must_use]
-    pub fn with_policy(mut self, policy: Arc<dyn SyncPolicy>) -> Self {
-        self.policy = policy;
+    pub fn with_mode(mut self, mode: Arc<dyn Mode>) -> Self {
+        self.mode = mode;
         self
     }
 }

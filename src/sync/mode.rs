@@ -4,7 +4,7 @@
 
 //! Synchronisation policies for deciding what operations to perform.
 //!
-//! The [`SyncPolicy`] trait and its implementations decide what synchronisation operations to
+//! The [`Mode`] trait and its implementations decide what synchronisation operations to
 //! perform based on detected state changes.
 
 use std::sync::Arc;
@@ -16,11 +16,11 @@ use super::{
     status::MappingUid,
 };
 
-/// Policy for deciding which synchronisation operations to perform.
+/// Mode of operation for deciding which synchronisation operations to perform.
 ///
 /// Separates the decision-making logic from state comparison. Different implementations can
 /// provide different synchronisation behaviors (two-way, one-way, etc.).
-pub trait SyncPolicy: Send + Sync {
+pub trait Mode: Send + Sync {
     /// Decide which item operation to perform based on analysed item state.
     ///
     /// Returns `None` if no operation is needed.

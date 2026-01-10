@@ -60,7 +60,7 @@ async fn test_onewaysync_deletes_item_only_on_b() -> anyhow::Result<()> {
     let status = Arc::new(StatusDatabase::open_or_create(":memory:")?);
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
-        .with_policy(Arc::new(OneWaySync))
+        .with_mode(Arc::new(OneWaySync))
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
 
     let plan = Plan::new(pair, Some(status.clone())).await?;
@@ -121,7 +121,7 @@ async fn test_onewaysync_uploads_item_from_a_to_b() -> anyhow::Result<()> {
     let status = Arc::new(StatusDatabase::open_or_create(":memory:")?);
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
-        .with_policy(Arc::new(OneWaySync))
+        .with_mode(Arc::new(OneWaySync))
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
 
     let plan = Plan::new(pair, Some(status.clone())).await?;
@@ -189,7 +189,7 @@ async fn test_onewaysync_updates_b_when_a_changes() -> anyhow::Result<()> {
     let status = Arc::new(StatusDatabase::open_or_create(":memory:")?);
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
-        .with_policy(Arc::new(OneWaySync))
+        .with_mode(Arc::new(OneWaySync))
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
 
     let plan = Plan::new(pair.clone(), Some(status.clone())).await?;
@@ -265,7 +265,7 @@ async fn test_onewaysync_reverts_changes_on_b() -> anyhow::Result<()> {
     let status = Arc::new(StatusDatabase::open_or_create(":memory:")?);
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
-        .with_policy(Arc::new(OneWaySync))
+        .with_mode(Arc::new(OneWaySync))
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
 
     let plan = Plan::new(pair.clone(), Some(status.clone())).await?;
@@ -350,7 +350,7 @@ async fn test_onewaysync_deletes_from_b_when_deleted_from_a() -> anyhow::Result<
     let status = Arc::new(StatusDatabase::open_or_create(":memory:")?);
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
-        .with_policy(Arc::new(OneWaySync))
+        .with_mode(Arc::new(OneWaySync))
         .on_empty(OnEmpty::Sync) // We're emptying a collection.
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
 
@@ -419,7 +419,7 @@ async fn test_onewaysync_recreates_item_on_b_after_deletion() -> anyhow::Result<
     let status = Arc::new(StatusDatabase::open_or_create(":memory:")?);
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
-        .with_policy(Arc::new(OneWaySync))
+        .with_mode(Arc::new(OneWaySync))
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
 
     // First sync to establish sync state.
@@ -447,7 +447,7 @@ async fn test_onewaysync_recreates_item_on_b_after_deletion() -> anyhow::Result<
 
     // Second sync should recreate item on B from A.
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
-        .with_policy(Arc::new(OneWaySync))
+        .with_mode(Arc::new(OneWaySync))
         .on_empty(OnEmpty::Sync)
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
     let plan = Plan::new(pair, Some(status.clone())).await?;

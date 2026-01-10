@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use crate::sync::policy::SyncPolicy;
+use crate::sync::mode::Mode;
 
 use super::{
     operation::{CreateInB, DeleteB, ItemOp, MappingUidSource, PropertyOp, StatusOnly, UpdateB},
@@ -16,12 +16,12 @@ use super::{
     status::{MappingUid, Side},
 };
 
-/// One-way synchronisation policy (A → B).
+/// One-way synchronisation mode (A -> B).
 ///
 /// Never conflicts occur as A always wins.
 pub struct OneWaySync;
 
-impl SyncPolicy for OneWaySync {
+impl Mode for OneWaySync {
     fn decide_item_action(
         &self,
         analysis: ItemAnalysis,
