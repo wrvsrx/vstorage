@@ -159,17 +159,16 @@ pub(crate) fn join_hrefs(collection_href: &str, item_href: &str) -> String {
 /// sub-delims  = "!" / "$" / "&" / "'" / "(" / ")"
 /// ```
 fn is_valid_resource_name(name: &str) -> bool {
-    static INVALID_CHARS: &str = ":/?#[]@!$&'()";
-    if name
-        .chars()
-        .any(|c| INVALID_CHARS.contains(c) || c.is_control())
-    {
+    if name.is_empty() || name == ".." {
         return false;
     }
-    if name == ".." || name.is_empty() {
-        return false;
-    }
-    true
+    name.chars().all(|c| {
+        !c.is_control()
+            && !matches!(
+                c,
+                ':' | '/' | '?' | '#' | '[' | ']' | '@' | '!' | '$' | '&' | '\'' | '(' | ')'
+            )
+    })
 }
 
 pub(crate) fn name_for_creation(collection: &str, item: &Item, opts: CreateItemOptions) -> String {
