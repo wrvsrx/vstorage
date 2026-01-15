@@ -260,7 +260,7 @@ impl Storage for VdirStorage {
 
         let path = build_collection_path(&self.path, href)?.join(filename);
         match read_to_string(path).await {
-            Ok(value) => Ok(Some(value)),
+            Ok(value) => Ok(Some(value.trim().to_string())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(Error::from(e)),
         }

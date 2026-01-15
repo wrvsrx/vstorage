@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.5.1
+
+- Trim whitespace (including newlines) when reading vdir properties.
+
 ## v0.5.0
 
 - Implement one way sync mode, enabled via `StoragePair::with_mode`.
