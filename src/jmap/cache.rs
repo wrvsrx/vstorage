@@ -8,6 +8,8 @@
 //! that changed between states. This allows determining if a specific item has changed
 //! between two states without making additional network requests.
 
+// TODO: evaluate how much of this logic fits best in libjmap.
+
 use std::collections::{HashMap, HashSet};
 
 use libjmap::ChangeStatus;
