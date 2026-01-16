@@ -17,7 +17,7 @@ use sha2::{Digest as _, Sha256};
 use vparser::Parser;
 
 use crate::{
-    CollectionId, Etag, Href, ItemKind, Result,
+    CollectionId, ErrorKind, Etag, Href, ItemKind, Result,
     addressbook::AddressBookProperty,
     calendar::CalendarProperty,
     disco::Discovery,
@@ -174,6 +174,32 @@ pub trait Storage: Sync + Send {
     async fn monitor(&self, interval: Duration) -> Result<Box<dyn StorageMonitor>> {
         Ok(Box::new(IntervalMonitor::new(interval)) as Box<dyn StorageMonitor>)
     }
+
+    /// Fetched items that changed since the given sync token.
+    ///
+    /// Enables efficient incremental synchronisation for backends that support collection-level
+    /// change tracking. Some storages may not support this operation; callers must have a fallback
+    /// for such situations.
+    ///
+    /// When `since_state` is `None`, returns all current items as "changed" along with the
+    /// initial sync token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Unsupported`] if the storage type doesn't implement state-based
+    /// change tracking at all (e.g., filesystem, webcal).
+    ///
+    /// Returns [`ErrorKind::Unavailable`] if the storage type supports this feature but the
+    /// specific server doesn't have it enabled.
+    ///
+    /// Returns other error variants in case of any other error.
+    async fn changed_since(
+        &self,
+        _collection: &str,
+        _since_state: Option<&str>,
+    ) -> Result<CollectionChanges> {
+        Err(ErrorKind::Unsupported.into())
+    }
 }
 
 /// Options for [`Storage::create_item`].
@@ -236,6 +262,21 @@ impl ItemVersion {
     pub fn new(href: Href, etag: Etag) -> ItemVersion {
         ItemVersion { href, etag }
     }
+}
+
+/// Changes to a collection since a known sync state.
+///
+/// Returned by [`Storage::changed_since`].
+#[derive(Debug, Clone)]
+pub struct CollectionChanges {
+    /// New/current sync token for this collection.
+    ///
+    /// May be `None` if the collection is empty and has no state yet.
+    pub new_state: Option<String>,
+    /// Items that were created or updated since the previous state.
+    pub changed: Vec<Href>,
+    /// Items that were deleted since the previous state.
+    pub deleted: Vec<Href>,
 }
 
 /// Property which can be read, written or unset for collections.
