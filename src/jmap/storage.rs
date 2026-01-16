@@ -26,7 +26,10 @@ use tower::Service;
 use super::cache::StateCache;
 use crate::{
     CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
-    base::{Collection, CreateItemOptions, FetchedItem, Item, ItemVersion, Property, Storage},
+    base::{
+        Collection, CollectionChanges, CreateItemOptions, FetchedItem, Item, ItemVersion, Property,
+        Storage,
+    },
     calendar::CalendarProperty,
     disco::{DiscoveredCollection, Discovery},
     jmap::cache::StateChanges,
@@ -311,6 +314,88 @@ where
                 )
             })
             .collect())
+    }
+
+    async fn changed_since(
+        &self,
+        collection: &str,
+        since_state: Option<&str>,
+    ) -> Result<CollectionChanges> {
+        let (client, cache) = &mut *self.inner.lock().await;
+
+        match since_state {
+            None => {
+                let records = client
+                    .get_records::<Calendar>(collection)
+                    .await
+                    .map_err(|err| Error::new(ErrorKind::Io, err))?;
+
+                // All records share the same collection state.
+                let new_state = records
+                    .first()
+                    .map(|r| Some(r.state.clone()))
+                    .unwrap_or_default();
+
+                Ok(CollectionChanges {
+                    new_state,
+                    changed: records
+                        .into_iter()
+                        .map(|r| href_for_item(collection, &r.id))
+                        .collect(),
+                    deleted: Vec::new(),
+                })
+            }
+            Some(since_state) => {
+                let mut current_state = since_state.to_string();
+                let mut all_changed = Vec::new();
+                let mut all_deleted = Vec::new();
+
+                let new_state = loop {
+                    let changes_response = client
+                        .changes::<Calendar>(&current_state, None)
+                        .await
+                        .map_err(|err| Error::new(ErrorKind::Io, err))?;
+
+                    let ChangesResponse {
+                        new_state,
+                        has_more_changes,
+                        created,
+                        updated,
+                        destroyed,
+                        ..
+                    } = changes_response;
+
+                    // Record changes in state transition cache.
+                    let mut changes = StateChanges::new();
+                    changes.created.extend(created.iter().cloned());
+                    changes.updated.extend(updated.iter().cloned());
+                    changes.destroyed.extend(destroyed.iter().cloned());
+                    cache.add_transition(current_state.clone(), new_state.clone(), changes);
+
+                    // Accumulate changes to be returned.
+                    all_changed.extend(created);
+                    all_changed.extend(updated);
+                    all_deleted.extend(destroyed);
+
+                    if !has_more_changes {
+                        break Some(new_state);
+                    }
+                    current_state = new_state;
+                };
+
+                Ok(CollectionChanges {
+                    new_state,
+                    changed: all_changed
+                        .into_iter()
+                        .map(|id| href_for_item(collection, &id))
+                        .collect(),
+                    deleted: all_deleted
+                        .into_iter()
+                        .map(|id| href_for_item(collection, &id))
+                        .collect(),
+                })
+            }
+        }
     }
 
     async fn get_item(&self, href: &str) -> Result<(Item, Etag)> {

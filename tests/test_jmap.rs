@@ -84,6 +84,14 @@ mod jmap_tests {
 
     /// Create a JMAP storage instance.
     async fn create_jmap_storage() -> Arc<dyn Storage> {
+        let (storage, _) = create_jmap_storage_with_fresh_collection().await;
+        storage
+    }
+
+    /// Create a JMAP storage instance with a new empty collection.
+    ///
+    /// Returns the storage and the href of the newly created collection.
+    async fn create_jmap_storage_with_fresh_collection() -> (Arc<dyn Storage>, String) {
         let connector = hyper_rustls::HttpsConnectorBuilder::new()
             .with_native_roots()
             .unwrap()
@@ -103,13 +111,14 @@ mod jmap_tests {
         let jmap_client = libjmap::JmapClient::new(auth_client, session_uri, api_url);
 
         // Create a collection to be used during test.
-        let _created = jmap_client
-            .create_collection::<Calendar>("Created")
+        let collection_name = format!("test-{}", random_string(8));
+        let created = jmap_client
+            .create_collection::<Calendar>(&collection_name)
             .await
             .unwrap();
 
         let storage = JmapStorage::builder(jmap_client).build(ItemKind::Calendar);
-        Arc::new(storage)
+        (Arc::new(storage), created.id)
     }
 
     /// Create a CalDAV storage instance for cross-protocol testing.
@@ -671,6 +680,115 @@ mod jmap_tests {
             result.is_err(),
             "Delete with stale etag should fail when item was modified"
         );
+
+        drop(lock);
+    }
+
+    /// Test bootstrap via changed_since on an empty collection.
+    #[tokio::test]
+    async fn changed_since_bootstrap_empty() {
+        let lock = lock_storage_write().await;
+
+        let (storage, collection_id) = create_jmap_storage_with_fresh_collection().await;
+
+        let changes = storage.changed_since(&collection_id, None).await.unwrap();
+
+        assert!(changes.changed.is_empty());
+        assert!(changes.deleted.is_empty());
+
+        drop(lock);
+    }
+
+    /// Test incremental sync via changed_since.
+    #[tokio::test]
+    async fn changed_since_incremental_sync() {
+        let lock = lock_storage_write().await;
+
+        let (storage, collection_id) = create_jmap_storage_with_fresh_collection().await;
+        let collection_href = &collection_id;
+
+        let initial_changes = storage.changed_since(collection_href, None).await.unwrap();
+        let initial_state = initial_changes.new_state.clone();
+        assert!(initial_changes.changed.is_empty());
+        assert!(initial_changes.deleted.is_empty());
+
+        let raw_event = minimal_calendar_event("Changed Since Test Event");
+        let item = raw_event.clone().into();
+        let version = storage
+            .create_item(collection_href, &item, CreateItemOptions::default())
+            .await
+            .unwrap();
+
+        let changes = storage
+            .changed_since(collection_href, initial_state.as_deref())
+            .await
+            .unwrap();
+
+        assert!(changes.changed.contains(&version.href));
+        assert!(changes.deleted.is_empty());
+
+        let state_after_create = changes.new_state.clone();
+
+        let updated_event =
+            update_calendar_event_summary(&raw_event, "Updated Changed Since Event").unwrap();
+        let updated_item = updated_event.into();
+        let new_version = storage
+            .update_item(&version.href, &version.etag, &updated_item)
+            .await
+            .unwrap();
+
+        let changes_after_update = storage
+            .changed_since(collection_href, state_after_create.as_deref())
+            .await
+            .unwrap();
+
+        assert!(changes_after_update.changed.contains(&version.href));
+        assert!(changes.deleted.is_empty());
+
+        let state_after_update = changes_after_update.new_state.clone();
+
+        storage
+            .delete_item(&version.href, &new_version)
+            .await
+            .unwrap();
+
+        let changes_after_delete = storage
+            .changed_since(collection_href, state_after_update.as_deref())
+            .await
+            .unwrap();
+
+        assert!(changes_after_delete.deleted.contains(&version.href));
+
+        drop(lock);
+    }
+
+    /// Test bootstrap via changed_since on a non-empty collection.
+    #[tokio::test]
+    async fn changed_since_bootstrap_non_empty() {
+        let lock = lock_storage_write().await;
+
+        let storage = create_jmap_storage().await;
+
+        let discovery = storage.discover_collections().await.unwrap();
+        let collection_href = discovery.collections()[0].href();
+
+        let raw_event = minimal_calendar_event("Bootstrap Non-Empty Test Event");
+        let item = raw_event.into();
+        let version = storage
+            .create_item(collection_href, &item, CreateItemOptions::default())
+            .await
+            .unwrap();
+
+        let changes = storage.changed_since(collection_href, None).await.unwrap();
+
+        assert!(changes.changed.contains(&version.href));
+        assert!(changes.deleted.is_empty());
+
+        // Clean up (?).
+        storage
+            .delete_item(&version.href, &version.etag)
+            .await
+            .unwrap();
 
         drop(lock);
     }
