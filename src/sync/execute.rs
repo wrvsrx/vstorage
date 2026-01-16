@@ -14,7 +14,7 @@ use crate::{
     base::{CreateItemOptions, ItemVersion, Storage},
     disco::DiscoveredCollection,
     sync::{
-        operation::{CreateInA, CreateInB, DeleteA, DeleteB, StatusOnly, UpdateA, UpdateB},
+        operation::{DeleteA, DeleteB, StatusOnly, WriteInA, WriteInB, WriteMode},
         ordering::CompletionDroppedError,
     },
 };
@@ -70,6 +70,46 @@ impl Executor {
     pub fn with_concurrency(mut self, concurrency: usize) -> Self {
         self.concurrency = concurrency;
         self
+    }
+
+    /// Create an item, reporting any error. Returns `None` if an error occurred.
+    async fn create_item(
+        &self,
+        storage: &dyn Storage,
+        collection: &Href,
+        data: &crate::base::Item,
+        op: Operation,
+    ) -> Option<ItemVersion> {
+        match storage
+            .create_item(collection, data, CreateItemOptions::default())
+            .await
+        {
+            Ok(v) => Some(v),
+            Err(e) => {
+                (self.on_error)(SyncError::new(op, ExecutionError::Storage(e)));
+                None
+            }
+        }
+    }
+
+    /// Update an item, reporting any error. Returns `None` if an error occurred.
+    async fn update_item(
+        &self,
+        storage: &dyn Storage,
+        href: &Href,
+        etag: &crate::Etag,
+        data: &crate::base::Item,
+        op: Operation,
+    ) -> Option<crate::Etag> {
+        match storage.update_item(href, etag, data).await {
+            Ok(etag) => Some(etag),
+            Err(e) => {
+                {
+                    (self.on_error)(SyncError::new(op, ExecutionError::Storage(e)));
+                };
+                None
+            }
+        }
     }
 
     /// Executes a stream of operations with controlled concurrency.
@@ -224,7 +264,6 @@ impl Executor {
     /// # Errors
     ///
     /// Returns `Err(_)` if a fatal error occurred when interacting with the status database.
-    #[allow(clippy::too_many_lines)]
     async fn execute_item_op(
         &self,
         mut op: ItemOp,
@@ -236,10 +275,8 @@ impl Executor {
 
         let _deletion_completion = match &mut op {
             ItemOp::StatusOnly(data) => data.on_complete.take(),
-            ItemOp::CreateInA(data) => data.on_complete.take(),
-            ItemOp::CreateInB(data) => data.on_complete.take(),
-            ItemOp::UpdateA(data) => data.on_complete.take(),
-            ItemOp::UpdateB(data) => data.on_complete.take(),
+            ItemOp::WriteInA(data) => data.on_complete.take(),
+            ItemOp::WriteInB(data) => data.on_complete.take(),
             ItemOp::DeleteA(data) => data.on_complete.take(),
             ItemOp::DeleteB(data) => data.on_complete.take(),
             ItemOp::Conflict {
@@ -252,20 +289,12 @@ impl Executor {
         // signaling completion even on error.
         match op {
             ItemOp::StatusOnly(data) => self.execute_status_action(data, status).await,
-            ItemOp::CreateInA(data) => {
-                self.execute_create_in_a(data, storage_a, storage_b, status)
+            ItemOp::WriteInA(data) => {
+                self.execute_write_a(data, storage_a, storage_b, status)
                     .await
             }
-            ItemOp::CreateInB(data) => {
-                self.execute_create_in_b(data, storage_a, storage_b, status)
-                    .await
-            }
-            ItemOp::UpdateA(data) => {
-                self.execute_update_a(data, storage_a, storage_b, status)
-                    .await
-            }
-            ItemOp::UpdateB(data) => {
-                self.execute_update_b(data, storage_a, storage_b, status)
+            ItemOp::WriteInB(data) => {
+                self.execute_write_b(data, storage_a, storage_b, status)
                     .await
             }
             ItemOp::DeleteA(data) => self.execute_delete_a(data, storage_a, status).await,
@@ -461,261 +490,294 @@ impl Executor {
         }
     }
 
-    /// Execute [`CreateInA`] operation.
-    async fn execute_create_in_a(
+    /// Execute [`WriteInA`] operation.
+    ///
+    /// Writes an item to storage A from source in storage B.
+    #[allow(clippy::too_many_lines)]
+    async fn execute_write_a(
         &self,
-        data: CreateInA,
+        data: WriteInA,
         storage_a: &dyn Storage,
         storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
         debug!(
-            "Creating item in A from {}",
+            "Writing item to A from {}",
             data.source_b.state.version.href
         );
 
-        let mapping_uid = match data.mapping_uid.clone().resolve().await {
-            Ok(uid) => uid,
-            Err(err) => {
-                (self.on_error)(SyncError::new(
-                    Operation::Item(ItemOp::CreateInA(data)),
-                    err.into(),
-                ));
-                return Ok(());
-            }
-        };
-
         let item_data = match &data.source_b.data {
             Some(d) => Cow::Borrowed(d),
-            // Should only happen for one way sync.
             None => match storage_b.get_item(&data.source_b.state.version.href).await {
                 Ok((item, _etag)) => Cow::Owned(item),
-                Err(err) => {
+                Err(e) => {
                     (self.on_error)(SyncError::new(
-                        Operation::Item(ItemOp::CreateInA(data)),
-                        ExecutionError::Storage(err),
+                        Operation::Item(data.clone().into()),
+                        ExecutionError::Storage(e),
                     ));
                     return Ok(());
                 }
             },
         };
 
-        let opts = CreateItemOptions::default();
-        match storage_a
-            .create_item(&data.collection_a, &item_data, opts)
-            .await
-        {
-            Ok(new_a) => status.insert_item(
-                mapping_uid,
-                &item_data.ident(),
-                &item_data.hash(),
-                &new_a,
-                &data.source_b.to_item_ver(),
-            ),
-            Err(err) => {
-                (self.on_error)(SyncError::new(
-                    Operation::Item(data.into()),
-                    ExecutionError::Storage(err),
-                ));
-                Ok(())
+        let new_b = data.source_b.to_item_ver();
+        match &data.mode {
+            WriteMode::CreateNew { collection } => match data.mapping_uid.clone().resolve().await {
+                Ok(mapping_uid) => {
+                    match self
+                        .create_item(
+                            storage_a,
+                            collection,
+                            &item_data,
+                            Operation::Item(data.clone().into()),
+                        )
+                        .await
+                    {
+                        Some(new_a) => status.insert_item(
+                            mapping_uid,
+                            &item_data.ident(),
+                            &item_data.hash(),
+                            &new_a,
+                            &new_b,
+                        ),
+                        None => Ok(()),
+                    }
+                }
+                Err(err) => {
+                    (self.on_error)(SyncError::new(
+                        Operation::Item(data.clone().into()),
+                        err.into(),
+                    ));
+                    Ok(())
+                }
+            },
+            WriteMode::CreateRefresh { collection, old } => {
+                match self
+                    .create_item(
+                        storage_a,
+                        collection,
+                        &item_data,
+                        Operation::Item(data.clone().into()),
+                    )
+                    .await
+                {
+                    Some(new_a) => {
+                        status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
+                    }
+                    None => Ok(()),
+                }
+            }
+            WriteMode::UpdateNew { target } => match data.mapping_uid.clone().resolve().await {
+                Ok(mapping_uid) => {
+                    match self
+                        .update_item(
+                            storage_a,
+                            &target.href,
+                            &target.etag,
+                            &item_data,
+                            Operation::Item(data.clone().into()),
+                        )
+                        .await
+                    {
+                        Some(etag) => status.insert_item(
+                            mapping_uid,
+                            &item_data.ident(),
+                            &item_data.hash(),
+                            &ItemVersion::new(target.href.clone(), etag),
+                            &new_b,
+                        ),
+                        None => Ok(()),
+                    }
+                }
+                Err(err) => {
+                    (self.on_error)(SyncError::new(
+                        Operation::Item(data.clone().into()),
+                        err.into(),
+                    ));
+                    Ok(())
+                }
+            },
+            WriteMode::UpdateExisting { old } => {
+                match self
+                    .update_item(
+                        storage_a,
+                        &old.a.href,
+                        &old.a.etag,
+                        &item_data,
+                        Operation::Item(data.clone().into()),
+                    )
+                    .await
+                {
+                    Some(etag) => {
+                        let new_a = ItemVersion::new(old.a.href.clone(), etag);
+                        status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
+                    }
+                    None => Ok(()),
+                }
+            }
+            WriteMode::UpdateForce { target, old } => {
+                match self
+                    .update_item(
+                        storage_a,
+                        &target.href,
+                        &target.etag,
+                        &item_data,
+                        Operation::Item(data.clone().into()),
+                    )
+                    .await
+                {
+                    Some(etag) => {
+                        let new_a = ItemVersion::new(target.href.clone(), etag);
+                        status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
+                    }
+                    None => Ok(()),
+                }
             }
         }
     }
 
-    /// Execute [`CreateInB`] operation.
-    async fn execute_create_in_b(
+    /// Execute [`WriteInB`] operation.
+    ///
+    /// Writes an item to storage B from source in storage A.
+    #[allow(clippy::too_many_lines)]
+    async fn execute_write_b(
         &self,
-        data: CreateInB,
+        data: WriteInB,
         storage_a: &dyn Storage,
         storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
         debug!(
-            "Creating item in B from {}",
+            "Writing item to B from {}",
             data.source_a.state.version.href
         );
 
-        let mapping_uid = match data.mapping_uid.clone().resolve().await {
-            Ok(uid) => uid,
-            Err(err) => {
-                (self.on_error)(SyncError::new(
-                    Operation::Item(ItemOp::CreateInB(data)),
-                    err.into(),
-                ));
-                return Ok(());
-            }
-        };
-
         let item_data = match &data.source_a.data {
             Some(d) => Cow::Borrowed(d),
-            // Should only happen for one way sync.
             None => match storage_a.get_item(&data.source_a.state.version.href).await {
                 Ok((item, _etag)) => Cow::Owned(item),
-                Err(err) => {
+                Err(e) => {
                     (self.on_error)(SyncError::new(
-                        Operation::Item(ItemOp::CreateInB(data)),
-                        ExecutionError::Storage(err),
+                        Operation::Item(data.clone().into()),
+                        ExecutionError::Storage(e),
                     ));
                     return Ok(());
                 }
             },
         };
 
-        let opts = CreateItemOptions::default();
-        match storage_b
-            .create_item(&data.collection_b, &item_data, opts)
-            .await
-        {
-            Ok(new_b) => {
-                let hash = item_data.hash();
-                let ver_a = &data.source_a.to_item_ver();
-                if let Some(old) = data.old {
-                    // Only happens for one-way sync.
-                    status.update_item(&hash, &old.a, &old.b, ver_a, &new_b)
-                } else {
-                    status.insert_item(mapping_uid, &item_data.ident(), &hash, ver_a, &new_b)
+        let new_a = data.source_a.to_item_ver();
+        match &data.mode {
+            WriteMode::CreateNew { collection } => match data.mapping_uid.clone().resolve().await {
+                Ok(mapping_uid) => {
+                    match self
+                        .create_item(
+                            storage_b,
+                            collection,
+                            &item_data,
+                            Operation::Item(data.clone().into()),
+                        )
+                        .await
+                    {
+                        Some(new_b) => status.insert_item(
+                            mapping_uid,
+                            &item_data.ident(),
+                            &item_data.hash(),
+                            &new_a,
+                            &new_b,
+                        ),
+                        None => Ok(()),
+                    }
                 }
-            }
-            Err(err) => {
-                (self.on_error)(SyncError::new(
-                    Operation::Item(data.into()),
-                    ExecutionError::Storage(err),
-                ));
-                Ok(())
-            }
-        }
-    }
-
-    /// Execute [`UpdateA`] operation.
-    async fn execute_update_a(
-        &self,
-        data: UpdateA,
-        storage_a: &dyn Storage,
-        storage_b: &dyn Storage,
-        status: &StatusDatabase,
-    ) -> Result<(), StatusError> {
-        debug!("Updating A from {}", data.source_b.state.version.href);
-
-        let item_data = match &data.source_b.data {
-            Some(d) => Cow::Borrowed(d),
-            // Should only happen for one way sync.
-            None => match storage_b.get_item(&data.source_b.state.version.href).await {
-                Ok((item, _etag)) => Cow::Owned(item),
                 Err(err) => {
                     (self.on_error)(SyncError::new(
-                        Operation::Item(ItemOp::UpdateA(data)),
-                        ExecutionError::Storage(err),
+                        Operation::Item(data.clone().into()),
+                        err.into(),
                     ));
-                    return Ok(());
+                    Ok(())
                 }
             },
-        };
-
-        match storage_a
-            .update_item(&data.target_a.href, &data.target_a.etag, &item_data)
-            .await
-        {
-            Ok(new_etag_a) => {
-                let new_a = ItemVersion::new(data.target_a.href.clone(), new_etag_a);
-                let new_b = data.source_b.to_item_ver();
-
-                if let Some(old) = &data.old {
-                    // Common case.
-                    status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
-                } else {
-                    // Only possible via conflict resolution or first sync.
-                    let mapping_uid = match data.mapping_uid.clone().resolve().await {
-                        Ok(uid) => uid,
-                        Err(err) => {
-                            (self.on_error)(SyncError::new(
-                                Operation::Item(ItemOp::UpdateA(data)),
-                                err.into(),
-                            ));
-                            return Ok(());
-                        }
-                    };
-                    status.insert_item(
-                        mapping_uid,
-                        &item_data.ident(),
-                        &item_data.hash(),
-                        &new_a,
-                        &new_b,
+            WriteMode::CreateRefresh { collection, old } => {
+                match self
+                    .create_item(
+                        storage_b,
+                        collection,
+                        &item_data,
+                        Operation::Item(data.clone().into()),
                     )
+                    .await
+                {
+                    Some(new_b) => {
+                        status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
+                    }
+                    None => Ok(()),
                 }
             }
-            Err(err) => {
-                (self.on_error)(SyncError::new(
-                    Operation::Item(data.into()),
-                    ExecutionError::Storage(err),
-                ));
-                Ok(())
-            }
-        }
-    }
-
-    /// Execute [`UpdateB`] operation.
-    async fn execute_update_b(
-        &self,
-        data: UpdateB,
-        storage_a: &dyn Storage,
-        storage_b: &dyn Storage,
-        status: &StatusDatabase,
-    ) -> Result<(), StatusError> {
-        debug!("Updating B from {}", data.source_a.state.version.href);
-
-        let item_data = match &data.source_a.data {
-            Some(d) => Cow::Borrowed(d),
-            // Should only happen for one way sync.
-            None => match storage_a.get_item(&data.source_a.state.version.href).await {
-                Ok((item, _etag)) => Cow::Owned(item),
+            WriteMode::UpdateNew { target } => match data.mapping_uid.clone().resolve().await {
+                Ok(mapping_uid) => {
+                    match self
+                        .update_item(
+                            storage_b,
+                            &target.href,
+                            &target.etag,
+                            &item_data,
+                            Operation::Item(data.clone().into()),
+                        )
+                        .await
+                    {
+                        Some(etag) => status.insert_item(
+                            mapping_uid,
+                            &item_data.ident(),
+                            &item_data.hash(),
+                            &new_a,
+                            &ItemVersion::new(target.href.clone(), etag),
+                        ),
+                        None => Ok(()),
+                    }
+                }
                 Err(err) => {
                     (self.on_error)(SyncError::new(
-                        Operation::Item(ItemOp::UpdateB(data)),
-                        ExecutionError::Storage(err),
+                        Operation::Item(data.clone().into()),
+                        err.into(),
                     ));
-                    return Ok(());
+                    Ok(())
                 }
             },
-        };
-
-        match storage_b
-            .update_item(&data.target_b.href, &data.target_b.etag, &item_data)
-            .await
-        {
-            Ok(new_etag_b) => {
-                let new_a = data.source_a.to_item_ver();
-                let new_b = ItemVersion::new(data.target_b.href.clone(), new_etag_b);
-
-                if let Some(old) = &data.old {
-                    // Common case.
-                    status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
-                } else {
-                    // Only possible via conflict resolution or first sync.
-                    let mapping_uid = match data.mapping_uid.clone().resolve().await {
-                        Ok(uid) => uid,
-                        Err(err) => {
-                            (self.on_error)(SyncError::new(
-                                Operation::Item(ItemOp::UpdateB(data)),
-                                err.into(),
-                            ));
-                            return Ok(());
-                        }
-                    };
-                    status.insert_item(
-                        mapping_uid,
-                        &item_data.ident(),
-                        &item_data.hash(),
-                        &new_a,
-                        &new_b,
+            WriteMode::UpdateExisting { old } => {
+                match self
+                    .update_item(
+                        storage_b,
+                        &old.b.href,
+                        &old.b.etag,
+                        &item_data,
+                        Operation::Item(data.clone().into()),
                     )
+                    .await
+                {
+                    Some(etag) => {
+                        let new_b = ItemVersion::new(old.b.href.clone(), etag);
+                        status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
+                    }
+                    None => Ok(()),
                 }
             }
-            Err(err) => {
-                (self.on_error)(SyncError::new(
-                    Operation::Item(data.into()),
-                    ExecutionError::Storage(err),
-                ));
-                Ok(())
+            WriteMode::UpdateForce { target, old } => {
+                match self
+                    .update_item(
+                        storage_b,
+                        &target.href,
+                        &target.etag,
+                        &item_data,
+                        Operation::Item(data.clone().into()),
+                    )
+                    .await
+                {
+                    Some(etag) => {
+                        let new_b = ItemVersion::new(target.href.clone(), etag);
+                        status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
+                    }
+                    None => Ok(()),
+                }
             }
         }
     }

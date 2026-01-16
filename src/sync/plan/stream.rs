@@ -247,10 +247,10 @@ mod test {
                             "more than one collection creation event"
                         );
                     }
-                    Operation::Item(ItemOp::CreateInA(_) | ItemOp::CreateInB(_)) => {
+                    Operation::Item(ItemOp::WriteInA(_) | ItemOp::WriteInB(_)) => {
                         assert!(
                             first_item_pos.replace(i).is_none(),
-                            "more than one item creation event"
+                            "more than one item write event"
                         );
                     }
                     _ => {}

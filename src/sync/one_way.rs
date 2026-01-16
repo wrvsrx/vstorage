@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::sync::mode::Mode;
 
 use super::{
-    operation::{CreateInB, DeleteB, ItemOp, MappingUidSource, PropertyOp, StatusOnly, UpdateB},
+    operation::{DeleteB, ItemOp, MappingUidSource, PropertyOp, StatusOnly, WriteInB, WriteMode},
     ordering::{DeletionBarrier, DeletionCompletionHandle},
     plan::{
         ExistingItem, ExistingItemPresence, ItemAnalysis, ItemSource, NewItem, ResolvedMapping,
@@ -121,10 +121,11 @@ impl OneWaySync {
         on_complete: Option<DeletionCompletionHandle>,
     ) -> ItemOp {
         match item {
-            NewItem::OnlyA { a } => ItemOp::CreateInB(CreateInB {
+            NewItem::OnlyA { a } => ItemOp::WriteInB(WriteInB {
                 source_a: ItemSource::from(a),
-                collection_b: mapping.b().href().clone(),
-                old: None,
+                mode: WriteMode::CreateNew {
+                    collection: mapping.b().href().clone(),
+                },
                 mapping_uid: mapping_uid_source,
                 on_complete,
             }),
@@ -149,10 +150,11 @@ impl OneWaySync {
                         on_complete,
                     })
                 } else {
-                    ItemOp::UpdateB(UpdateB {
+                    ItemOp::WriteInB(WriteInB {
                         source_a: ItemSource::from(a),
-                        target_b: b.state.version,
-                        old: None,
+                        mode: WriteMode::UpdateNew {
+                            target: b.state.version,
+                        },
                         mapping_uid: mapping_uid_source,
                         on_complete,
                     })
@@ -163,7 +165,6 @@ impl OneWaySync {
 
     /// Plan operations for an existing item (has previous status entry).
     /// One-way sync: A always wins.
-    #[allow(clippy::too_many_lines)]
     fn plan_existing_item(
         item: ExistingItem,
         mapping: &Arc<ResolvedMapping>,
@@ -183,10 +184,12 @@ impl OneWaySync {
                     SideState::Changed { state, data } => (state, Some(data)),
                     SideState::Unchanged { state } => (state, None),
                 };
-                Some(ItemOp::CreateInB(CreateInB {
+                Some(ItemOp::WriteInB(WriteInB {
                     source_a: ItemSource { state, data },
-                    collection_b: mapping.b().href().clone(),
-                    old: Some(status.into()),
+                    mode: WriteMode::CreateRefresh {
+                        collection: mapping.b().href().clone(),
+                        old: status.into(),
+                    },
                     mapping_uid,
                     on_complete,
                 }))
@@ -204,22 +207,23 @@ impl OneWaySync {
                     if ver_b == status.b {
                         None
                     } else {
-                        Some(ItemOp::UpdateB(UpdateB {
+                        Some(ItemOp::WriteInB(WriteInB {
                             source_a: ItemSource { state, data: None },
-                            target_b: ver_b,
-                            old: Some(status.into()),
+                            mode: WriteMode::UpdateExisting { old: status.into() },
                             mapping_uid,
                             on_complete,
                         }))
                     }
                 }
 
-                // A unchanged, B changed: overwrite B with A
+                // A unchanged, B changed: overwrite B with A.
                 (SideState::Unchanged { state }, SideState::Changed { state: b, .. }) => {
-                    Some(ItemOp::UpdateB(UpdateB {
+                    Some(ItemOp::WriteInB(WriteInB {
                         source_a: ItemSource { state, data: None },
-                        target_b: b.version,
-                        old: Some(status.into()),
+                        mode: WriteMode::UpdateForce {
+                            target: b.version,
+                            old: status.into(),
+                        },
                         mapping_uid,
                         on_complete,
                     }))
@@ -242,20 +246,32 @@ impl OneWaySync {
                     on_complete,
                 })),
 
-                // A changed, different from B: update B with A's data
-                (
-                    SideState::Changed { state, data },
-                    SideState::Changed { state: b, .. } | SideState::Unchanged { state: b },
-                ) => Some(ItemOp::UpdateB(UpdateB {
-                    source_a: ItemSource {
-                        state,
-                        data: Some(data),
-                    },
-                    target_b: b.version,
-                    old: Some(status.into()),
-                    mapping_uid,
-                    on_complete,
-                })),
+                (SideState::Changed { state, data }, SideState::Unchanged { .. }) => {
+                    Some(ItemOp::WriteInB(WriteInB {
+                        source_a: ItemSource {
+                            state,
+                            data: Some(data),
+                        },
+                        mode: WriteMode::UpdateExisting { old: status.into() },
+                        mapping_uid,
+                        on_complete,
+                    }))
+                }
+
+                (SideState::Changed { state, data }, SideState::Changed { state: b, .. }) => {
+                    Some(ItemOp::WriteInB(WriteInB {
+                        source_a: ItemSource {
+                            state,
+                            data: Some(data),
+                        },
+                        mode: WriteMode::UpdateForce {
+                            target: b.version,
+                            old: status.into(),
+                        },
+                        mapping_uid,
+                        on_complete,
+                    }))
+                }
             },
         }
     }

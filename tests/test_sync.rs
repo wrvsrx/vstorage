@@ -412,10 +412,10 @@ async fn sync_creation_from_a() {
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
     let ops: Vec<Operation> = operations.try_collect().await.unwrap();
-    let has_create_in_b = ops
+    let has_write_in_b = ops
         .iter()
-        .any(|op| matches!(op, Operation::Item(ItemOp::CreateInB { .. })));
-    assert!(has_create_in_b, "Should generate CreateInB operation");
+        .any(|op| matches!(op, Operation::Item(ItemOp::WriteInB(_))));
+    assert!(has_write_in_b, "Should generate WriteInB operation");
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_a();
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
@@ -458,10 +458,10 @@ async fn sync_creation_from_b() {
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
     let ops: Vec<Operation> = operations.try_collect().await.unwrap();
-    let has_create_in_a = ops
+    let has_write_in_a = ops
         .iter()
-        .any(|op| matches!(op, Operation::Item(ItemOp::CreateInA { .. })));
-    assert!(has_create_in_a, "Should generate CreateInA operation");
+        .any(|op| matches!(op, Operation::Item(ItemOp::WriteInA(_))));
+    assert!(has_write_in_a, "Should generate WriteInA operation");
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_b();
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
@@ -835,22 +835,22 @@ async fn sync_continues_after_unchanged_items() {
     // Collect all operations to verify the correct ones are generated.
     let operations: Vec<_> = plan.try_collect().await.unwrap();
 
-    // Should have exactly one item operation: UpdateB for item3.
+    // Should have exactly one item operation: WriteInB for item3.
     assert_eq!(operations.len(), 1);
     match &operations[0] {
-        Operation::Item(ItemOp::UpdateB(update)) => {
+        Operation::Item(ItemOp::WriteInB(write)) => {
             assert!(
-                update
+                write
                     .source_a
                     .data
                     .as_ref()
-                    .expect("UpdateB should have data")
+                    .expect("WriteInB should have data")
                     .as_str()
                     .contains("Event Three MODIFIED"),
-                "UpdateB should contain the modified content"
+                "WriteInB should contain the modified content"
             );
         }
-        other => panic!("Expected UpdateB operation, got {:?}", other),
+        other => panic!("Expected WriteInB operation, got {:?}", other),
     }
 
     let plan = Plan::new(

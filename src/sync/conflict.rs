@@ -10,7 +10,7 @@ use crate::Href;
 use crate::base::Property;
 use crate::sync::plan::{ItemWithData, StatusVersions};
 
-use super::operation::{ItemOp, MappingUidSource, PropertyOp, UpdateA, UpdateB};
+use super::operation::{ItemOp, MappingUidSource, PropertyOp, WriteInA, WriteInB, WriteMode};
 use super::plan::ResolvedMapping;
 use super::status::{MappingUid, Side};
 
@@ -56,10 +56,16 @@ pub struct KeepAResolver;
 
 impl ConflictResolver for KeepAResolver {
     fn resolve_item(&self, conflict: ConflictInfo, mapping_uid: MappingUid) -> ItemOp {
-        ItemOp::UpdateB(UpdateB {
-            source_a: conflict.a.into(),
-            target_b: conflict.b.state.version,
-            old: conflict.old,
+        let ConflictInfo { a, b, old, .. } = conflict;
+        let mode = match old {
+            Some(old) => WriteMode::UpdateExisting { old },
+            None => WriteMode::UpdateNew {
+                target: b.state.version,
+            },
+        };
+        ItemOp::WriteInB(WriteInB {
+            source_a: a.into(),
+            mode,
             mapping_uid: MappingUidSource::Immediate(mapping_uid),
             on_complete: None,
         })
@@ -92,10 +98,16 @@ pub struct KeepBResolver;
 
 impl ConflictResolver for KeepBResolver {
     fn resolve_item(&self, conflict: ConflictInfo, mapping_uid: MappingUid) -> ItemOp {
-        ItemOp::UpdateA(UpdateA {
-            source_b: conflict.b.into(),
-            target_a: conflict.a.state.version,
-            old: conflict.old,
+        let ConflictInfo { a, b, old, .. } = conflict;
+        let mode = match old {
+            Some(old) => WriteMode::UpdateExisting { old },
+            None => WriteMode::UpdateNew {
+                target: a.state.version,
+            },
+        };
+        ItemOp::WriteInA(WriteInA {
+            source_b: b.into(),
+            mode,
             mapping_uid: MappingUidSource::Immediate(mapping_uid),
             on_complete: None,
         })
