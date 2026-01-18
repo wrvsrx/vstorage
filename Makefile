@@ -15,5 +15,9 @@ check:
 	cargo clippy --all-targets --all --no-default-features
 	cargo test --workspace --no-default-features
 
+# Require locally running JMAP server.
+jmap-tests:
+	cargo test --features jmap_test
+
 clean:
 	cargo clean
