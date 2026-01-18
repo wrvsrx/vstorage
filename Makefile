@@ -7,6 +7,9 @@ check:
 	cargo doc --no-deps  # fails on broken links
 	cargo-deny check
 
+	# Require running JMAP server. Skip in CI, but check they build.
+	cargo test --features jmap_test --no-run
+
 	# test without optional JMAP feature
 	cargo check --all --no-default-features
 	cargo clippy --all-targets --all --no-default-features

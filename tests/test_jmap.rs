@@ -13,7 +13,7 @@ mod jmap_tests {
     use libdav::CalDavClient;
     use libdav::dav::WebDavClient;
     use libjmap::calendar::Calendar;
-    use rand::{Rng as _, distributions::Alphanumeric, thread_rng};
+    use rand::{Rng as _, distr::Alphanumeric, rng};
     use tokio::sync::{Mutex, MutexGuard};
     use tokio::time::sleep;
     use tower_http::auth::AddAuthorization;
@@ -30,7 +30,7 @@ mod jmap_tests {
     const TEST_PASSWORD: &str = "";
 
     fn random_string(len: usize) -> String {
-        thread_rng()
+        rng()
             .sample_iter(Alphanumeric)
             .take(len)
             .map(char::from)
@@ -108,7 +108,7 @@ mod jmap_tests {
             .await
             .unwrap();
 
-        let storage = JmapStorage::new(jmap_client, ItemKind::Calendar);
+        let storage = JmapStorage::builder(jmap_client).build(ItemKind::Calendar);
         Arc::new(storage)
     }
 
@@ -126,7 +126,9 @@ mod jmap_tests {
         let webdav_client = WebDavClient::new(CARDDAV_URL.parse().unwrap(), auth_client);
         let carddav_client = CalDavClient::new(webdav_client);
 
-        let storage = CalDavStorage::new(carddav_client, CollectionIdSegment::default())
+        let storage = CalDavStorage::builder(carddav_client)
+            .with_collection_id_segment(CollectionIdSegment::default())
+            .build()
             .await
             .unwrap();
         Arc::new(storage)
