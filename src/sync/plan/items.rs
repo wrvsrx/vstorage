@@ -148,10 +148,17 @@ pub enum SideState {
 }
 
 impl SideState {
-    /// Create from a fetched item (changed or new).
+    /// Create changed status from a fetched item (changed or new).
     #[must_use]
-    pub fn from_fetched(state: ItemState, item: Item) -> Self {
-        Self::Changed { state, data: item }
+    pub fn from_fetched(FetchedItem { href, item, etag }: FetchedItem) -> Self {
+        Self::Changed {
+            state: ItemState {
+                version: ItemVersion::new(href, etag),
+                uid: item.ident(),
+                hash: item.hash(),
+            },
+            data: item,
+        }
     }
 
     /// Create for an unchanged item (data not fetched).
@@ -277,7 +284,7 @@ async fn items_via_list(
     side: Side,
     mapping_uid: Option<MappingUid>,
 ) -> Result<ItemsForCollectionResult, PlanError> {
-    let mut items = Vec::new();
+    let mut result = ItemsForCollectionResult::default();
 
     let prefetched = if let Some(status) = status {
         let mut to_prefetch = Vec::new();
@@ -285,7 +292,7 @@ async fn items_via_list(
         let listed_items = match storage.list_items(collection).await {
             Ok(i) => i,
             Err(err) if err.kind == ErrorKind::DoesNotExist => {
-                return Ok(ItemsForCollectionResult::default());
+                return Ok(result);
             }
             Err(err) => return Err(err.into()),
         };
@@ -299,7 +306,7 @@ async fn items_via_list(
                             Side::A => &from_status.a,
                             Side::B => &from_status.b,
                         };
-                        items.push(SideState::unchanged(ItemState {
+                        result.items.push(SideState::unchanged(ItemState {
                             version: version.clone(),
                             uid: from_status.uid.clone(),
                             hash: from_status.hash.clone(),
@@ -321,24 +328,10 @@ async fn items_via_list(
         }
     };
 
-    let prefetched = prefetched
-        .into_iter()
-        .map(|FetchedItem { href, item, etag }| {
-            SideState::from_fetched(
-                ItemState {
-                    version: ItemVersion::new(href, etag),
-                    uid: item.ident(),
-                    hash: item.hash(),
-                },
-                item,
-            )
-        });
-    items.extend(prefetched);
+    let prefetched = prefetched.into_iter().map(SideState::from_fetched);
+    result.items.extend(prefetched);
 
-    Ok(ItemsForCollectionResult {
-        items,
-        new_sync_token: None,
-    })
+    Ok(result)
 }
 
 /// Fetch items using incremental sync via `changed_since`.
@@ -349,21 +342,17 @@ async fn items_via_synctoken(
     side: Side,
     changes: CollectionChanges,
 ) -> Result<ItemsForCollectionResult, PlanError> {
-    let mut items = Vec::new();
+    let mut result = ItemsForCollectionResult {
+        items: Vec::new(),
+        new_sync_token: changes.new_state,
+    };
 
     if !changes.changed.is_empty() {
         let hrefs: Vec<&str> = changes.changed.iter().map(Href::as_str).collect();
         let fetched = storage.get_many_items(&hrefs).await?;
-        for FetchedItem { href, item, etag } in fetched {
-            items.push(SideState::Changed {
-                state: ItemState {
-                    version: ItemVersion::new(href, etag),
-                    uid: item.ident(),
-                    hash: item.hash(),
-                },
-                data: item,
-            });
-        }
+        result
+            .items
+            .extend(fetched.into_iter().map(SideState::from_fetched));
     }
     // Deleted items are omitted from the return value.
 
@@ -378,13 +367,12 @@ async fn items_via_synctoken(
 
         for item_state in status.get_all_items(mapping_uid, side)? {
             if !changed_or_deleted.contains(item_state.version.href.as_str()) {
-                items.push(SideState::Unchanged { state: item_state });
+                result
+                    .items
+                    .push(SideState::Unchanged { state: item_state });
             }
         }
     }
 
-    Ok(ItemsForCollectionResult {
-        items,
-        new_sync_token: changes.new_state,
-    })
+    Ok(result)
 }
