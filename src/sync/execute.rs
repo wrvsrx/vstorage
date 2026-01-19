@@ -256,6 +256,23 @@ impl Executor {
                 }
                 Ok(())
             }
+            CollectionOp::StoreSyncToken {
+                mapping_uid,
+                side,
+                token,
+                wait_for_items,
+            } => {
+                let resolved_uid = match mapping_uid.clone().resolve().await {
+                    Ok(uid) => uid,
+                    Err(err) => {
+                        (self.on_error)(SyncError::new(Operation::Collection(op), err.into()));
+                        return Ok(());
+                    }
+                };
+                wait_for_items.wait().await;
+                status.set_sync_token(resolved_uid, *side, token)?;
+                Ok(())
+            }
         }
     }
 

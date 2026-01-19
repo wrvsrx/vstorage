@@ -4,15 +4,26 @@
 
 //! Item types, fetching, and planning logic.
 
+use std::collections::HashSet;
+
 use log::debug;
 
 use crate::{
     ErrorKind, Href,
-    base::{FetchedItem, Item, ItemHash, ItemVersion, Storage},
+    base::{CollectionChanges, FetchedItem, Item, ItemHash, ItemVersion, Storage},
     sync::status::{ItemPairStatus, ItemState, MappingUid, Side, StatusDatabase},
 };
 
 use super::PlanError;
+
+/// Result of fetching items for a collection.
+#[derive(Default)]
+pub(crate) struct ItemsForCollectionResult {
+    /// Items found on this side.
+    pub items: Vec<SideState>,
+    /// New sync token if incremental sync is available.
+    pub new_sync_token: Option<String>,
+}
 
 /// Item state with data present.
 #[derive(PartialEq, Clone)]
@@ -213,14 +224,59 @@ impl std::fmt::Display for StatusAction {
 ///
 /// For unchanged items (etag matches status), `data` shall be `None`.
 /// For changed or new items, `data` shall be `Some(item)`.
+///
+/// Uses [`Storage::changed_since`] if available.
+// XXX: Items missing in the results set are interpreted as "deleted".
+// XXX: With sync-token: we need to manually include unchanged items from the status.
+// XXX: Without sync-token: unchanged items are naturally listed.
 pub(crate) async fn items_for_collection(
     status: Option<&StatusDatabase>,
     storage: &dyn Storage,
     collection: &Href,
     side: Side,
     mapping_uid: Option<MappingUid>,
-) -> Result<Vec<SideState>, PlanError> {
+) -> Result<ItemsForCollectionResult, PlanError> {
     debug!("Resolving state for collection: {collection}.");
+
+    let stored_token = match (status, mapping_uid) {
+        (Some(s), Some(m)) => s.get_sync_token(m, side)?,
+        _ => None,
+    };
+
+    match storage
+        .changed_since(collection, stored_token.as_deref())
+        .await
+    {
+        Ok(changes) => {
+            debug!(
+                "changed_since: {} changed, {} deleted (bootstrap={})",
+                changes.changed.len(),
+                changes.deleted.len(),
+                stored_token.is_none()
+            );
+            return items_via_synctoken(status, storage, mapping_uid, side, changes).await;
+        }
+        Err(err) if err.kind == ErrorKind::Unsupported => {
+            debug!("Storage does not support changed_since, using list_items.");
+        }
+        Err(err) if err.kind == ErrorKind::Unavailable => {
+            debug!("Server does not support sync tokens, using list_items.");
+        }
+        Err(err) => return Err(err.into()),
+    }
+
+    // Fallback: sync token not supported.
+    items_via_list(status, storage, collection, side, mapping_uid).await
+}
+
+/// Fetch items using standard [`Storage::list_items`] + `ETag` comparison.
+async fn items_via_list(
+    status: Option<&StatusDatabase>,
+    storage: &dyn Storage,
+    collection: &Href,
+    side: Side,
+    mapping_uid: Option<MappingUid>,
+) -> Result<ItemsForCollectionResult, PlanError> {
     let mut items = Vec::new();
 
     let prefetched = if let Some(status) = status {
@@ -228,7 +284,9 @@ pub(crate) async fn items_for_collection(
 
         let listed_items = match storage.list_items(collection).await {
             Ok(i) => i,
-            Err(err) if err.kind == ErrorKind::DoesNotExist => return Ok(Vec::new()),
+            Err(err) if err.kind == ErrorKind::DoesNotExist => {
+                return Ok(ItemsForCollectionResult::default());
+            }
             Err(err) => return Err(err.into()),
         };
 
@@ -277,5 +335,56 @@ pub(crate) async fn items_for_collection(
         });
     items.extend(prefetched);
 
-    Ok(items)
+    Ok(ItemsForCollectionResult {
+        items,
+        new_sync_token: None,
+    })
+}
+
+/// Fetch items using incremental sync via `changed_since`.
+async fn items_via_synctoken(
+    status: Option<&StatusDatabase>,
+    storage: &dyn Storage,
+    mapping_uid: Option<MappingUid>,
+    side: Side,
+    changes: CollectionChanges,
+) -> Result<ItemsForCollectionResult, PlanError> {
+    let mut items = Vec::new();
+
+    if !changes.changed.is_empty() {
+        let hrefs: Vec<&str> = changes.changed.iter().map(Href::as_str).collect();
+        let fetched = storage.get_many_items(&hrefs).await?;
+        for FetchedItem { href, item, etag } in fetched {
+            items.push(SideState::Changed {
+                state: ItemState {
+                    version: ItemVersion::new(href, etag),
+                    uid: item.ident(),
+                    hash: item.hash(),
+                },
+                data: item,
+            });
+        }
+    }
+    // Deleted items are omitted from the return value.
+
+    // Items not changed (nor deleted) need to be in the result set.
+    if let (Some(status), Some(mapping_uid)) = (status, mapping_uid) {
+        let changed_or_deleted: HashSet<&str> = changes
+            .deleted
+            .iter()
+            .chain(changes.changed.iter())
+            .map(Href::as_str)
+            .collect();
+
+        for item_state in status.get_all_items(mapping_uid, side)? {
+            if !changed_or_deleted.contains(item_state.version.href.as_str()) {
+                items.push(SideState::Unchanged { state: item_state });
+            }
+        }
+    }
+
+    Ok(ItemsForCollectionResult {
+        items,
+        new_sync_token: changes.new_state,
+    })
 }

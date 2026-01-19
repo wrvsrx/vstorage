@@ -38,6 +38,9 @@ pub(super) struct CollectionPlanState {
     status_uids: Vec<String>,
     // Mapping for this collection.
     pub(super) mapping: Arc<ResolvedMapping>,
+    // Sync tokens from incremental sync.
+    pub(super) new_sync_token_a: Option<String>,
+    pub(super) new_sync_token_b: Option<String>,
 }
 
 impl CollectionPlanState {
@@ -57,6 +60,7 @@ enum CollectionPhase {
     PropertyOps {
         properties: Option<std::vec::IntoIter<PropertyOp>>,
     },
+    SyncTokenOps,
     CollectionDeletion,
     Done,
 }
@@ -216,7 +220,7 @@ pub(super) async fn create_collection_plan(
         .transpose()?
         .flatten();
 
-    let (items_a, items_b) = tokio::try_join!(
+    let (result_a, result_b) = tokio::try_join!(
         items_for_collection(
             status,
             pair.storage_a().as_ref(),
@@ -232,6 +236,11 @@ pub(super) async fn create_collection_plan(
             mapping_uid
         ),
     )?;
+
+    let items_a = result_a.items;
+    let items_b = result_b.items;
+    let new_sync_token_a = result_a.new_sync_token;
+    let new_sync_token_b = result_b.new_sync_token;
 
     let status_uids = match (status, mapping_uid) {
         (Some(s), Some(m)) => {
@@ -271,6 +280,15 @@ pub(super) async fn create_collection_plan(
         mapping.clone(),
     );
 
+    // Ensure that tokens are only applied after all other collection operations.
+    let deletion_barrier = deletion_barrier.or_else(|| {
+        if new_sync_token_a.is_some() || new_sync_token_b.is_some() {
+            Some(DeletionBarrier::new())
+        } else {
+            None
+        }
+    });
+
     Ok(Some(CollectionPlanState {
         phase: CollectionPhase::CollectionOp,
         collection_op: op,
@@ -282,6 +300,8 @@ pub(super) async fn create_collection_plan(
         status_uids,
         mapping,
         mode: pair.mode.clone(),
+        new_sync_token_a,
+        new_sync_token_b,
     }))
 }
 
@@ -424,6 +444,34 @@ pub(super) async fn generate_next_collection_operation(
                 }
 
                 // No more properties.
+                if state.new_sync_token_a.is_some() || state.new_sync_token_b.is_some() {
+                    state.phase = CollectionPhase::SyncTokenOps;
+                } else {
+                    state.phase = CollectionPhase::CollectionDeletion;
+                }
+            }
+
+            CollectionPhase::SyncTokenOps => {
+                if let Some(barrier) = state.deletion_barrier.as_ref() {
+                    let wait_handle = barrier.wait_handle();
+
+                    if let Some(token) = state.new_sync_token_a.take() {
+                        return Some(Ok(Operation::Collection(CollectionOp::StoreSyncToken {
+                            mapping_uid: state.mapping_uid_source.clone(),
+                            side: Side::A,
+                            token,
+                            wait_for_items: wait_handle,
+                        })));
+                    }
+                    if let Some(token) = state.new_sync_token_b.take() {
+                        return Some(Ok(Operation::Collection(CollectionOp::StoreSyncToken {
+                            mapping_uid: state.mapping_uid_source.clone(),
+                            side: Side::B,
+                            token,
+                            wait_for_items: wait_handle,
+                        })));
+                    }
+                }
                 state.phase = CollectionPhase::CollectionDeletion;
             }
 

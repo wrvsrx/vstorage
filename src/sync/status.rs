@@ -187,6 +187,7 @@ impl StatusDatabase {
     ///
     /// In case of interruption during the first initialisation, later attempts will finalise
     /// creating tables and indexes.
+    #[allow(clippy::too_many_lines)]
     fn init_schema(&self) -> Result<(), StatusError> {
         debug!("Ensuring that status database is initialised.");
         self.conn
@@ -287,6 +288,15 @@ impl StatusDatabase {
             self.conn
                 .execute("CREATE UNIQUE INDEX IF NOT EXISTS by_href ON items(href_b)")?;
             self.conn.execute("INSERT INTO meta (version) VALUES (4)")?;
+            self.conn.execute("COMMIT TRANSACTION")?;
+        }
+        if self.get_schema_version()? < 5 {
+            self.conn.execute("BEGIN TRANSACTION")?;
+            self.conn
+                .execute("ALTER TABLE collections ADD COLUMN sync_token_a TEXT")?;
+            self.conn
+                .execute("ALTER TABLE collections ADD COLUMN sync_token_b TEXT")?;
+            self.conn.execute("INSERT INTO meta (version) VALUES (5)")?;
             self.conn.execute("COMMIT TRANSACTION")?;
         }
         Ok(())
@@ -590,6 +600,75 @@ impl StatusDatabase {
         statement.bind((":property", property))?;
         statement.next()?;
         Ok(())
+    }
+
+    /// Get the sync token for a collection on the specified side.
+    pub(super) fn get_sync_token(
+        &self,
+        mapping_uid: MappingUid,
+        side: Side,
+    ) -> Result<Option<String>, StatusError> {
+        let query = match side {
+            Side::A => "SELECT sync_token_a FROM collections WHERE uid = ?",
+            Side::B => "SELECT sync_token_b FROM collections WHERE uid = ?",
+        };
+        let mut statement = self.conn.prepare(query)?;
+        statement.bind((1, mapping_uid.0))?;
+
+        if let State::Row = statement.next()? {
+            Ok(statement.read::<Option<String>, _>(0)?)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Set the sync token for a collection on the specified side.
+    pub(super) fn set_sync_token(
+        &self,
+        mapping_uid: MappingUid,
+        side: Side,
+        token: &str,
+    ) -> Result<(), StatusError> {
+        let query = match side {
+            Side::A => "UPDATE collections SET sync_token_a = ? WHERE uid = ?",
+            Side::B => "UPDATE collections SET sync_token_b = ? WHERE uid = ?",
+        };
+        let mut statement = self.conn.prepare(query)?;
+        statement.bind((1, token))?;
+        statement.bind((2, mapping_uid.0))?;
+        statement.next()?;
+        Ok(())
+    }
+
+    /// Get all items for a collection on the specified side.
+    ///
+    /// Used for incremental sync to get unchanged items from status.
+    pub(super) fn get_all_items(
+        &self,
+        mapping_uid: MappingUid,
+        side: Side,
+    ) -> Result<Vec<ItemState>, StatusError> {
+        let (href_col, etag_col) = match side {
+            Side::A => ("href_a", "etag_a"),
+            Side::B => ("href_b", "etag_b"),
+        };
+        let query =
+            format!("SELECT ident, hash, {href_col}, {etag_col} FROM items WHERE mapping_uid = ?");
+        let mut statement = self.conn.prepare(query)?;
+        statement.bind((1, mapping_uid.0))?;
+
+        let mut results = Vec::new();
+        while let Ok(State::Row) = statement.next() {
+            results.push(ItemState {
+                uid: statement.read::<String, _>("ident")?,
+                hash: statement.read::<String, _>("hash")?.parse()?,
+                version: ItemVersion {
+                    href: statement.read::<String, _>(href_col)?,
+                    etag: statement.read::<String, _>(etag_col)?.into(),
+                },
+            });
+        }
+        Ok(results)
     }
 
     pub(super) fn find_stale_mappings(

@@ -83,6 +83,14 @@ pub enum CollectionOp {
 
     /// Collection requires no action (already in sync).
     NoAction { mapping_uid: MappingUid },
+
+    /// Store sync token for a collection side.
+    StoreSyncToken {
+        mapping_uid: MappingUidSource,
+        side: Side,
+        token: String,
+        wait_for_items: DeletionWaitHandle,
+    },
 }
 
 /// Source of mapping UID for item operations.
@@ -388,6 +396,14 @@ impl std::fmt::Display for CollectionOp {
             }
             CollectionOp::NoAction { mapping_uid } => {
                 write!(f, "no action for collection (uid: {mapping_uid:?})")
+            }
+            CollectionOp::StoreSyncToken {
+                mapping_uid, side, ..
+            } => {
+                write!(
+                    f,
+                    "store sync token for collection (uid: {mapping_uid:?}) side {side}"
+                )
             }
         }
     }
