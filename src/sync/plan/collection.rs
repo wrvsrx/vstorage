@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: EUPL-1.2
 
-//! Collection operation planning.
+//! Collection operation generation.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -10,6 +10,7 @@ use std::sync::Arc;
 use log::warn;
 
 use crate::sync::{
+    analysis::{ExistingItem, ItemAnalysis, ItemWithData, NewItem, ResolvedMapping, SideState},
     declare::{OnDelete, OnEmpty, StoragePair},
     mode::Mode,
     operation::{CollectionOp, MappingUidSource, Operation, PropertyOp},
@@ -18,13 +19,11 @@ use crate::sync::{
 };
 
 use super::{
-    PlanError, ResolvedMapping,
-    items::{ExistingItem, ItemAnalysis, ItemWithData, NewItem, SideState, items_for_collection},
-    property::load_and_create_property_operations,
+    PlanError, items::items_for_collection, property::load_and_create_property_operations,
 };
 
 /// State for a single collection's operation generation.
-pub(super) struct CollectionPlanState {
+pub(super) struct CollectionGenerator {
     phase: CollectionPhase,
     mode: Arc<dyn Mode>,
     // Collection operation state.
@@ -43,7 +42,106 @@ pub(super) struct CollectionPlanState {
     pub(super) new_sync_token_b: Option<String>,
 }
 
-impl CollectionPlanState {
+impl CollectionGenerator {
+    /// Create a `CollectionGenerator` for a single collection.
+    ///
+    /// Performs the initial data loading for generating operations for a single collection.
+    #[allow(clippy::too_many_lines)]
+    pub(super) async fn new(
+        pair: &StoragePair,
+        mapping: Arc<ResolvedMapping>,
+        status: Option<&StatusDatabase>,
+    ) -> Result<Option<CollectionGenerator>, PlanError> {
+        let mapping_uid = status
+            .map(|s| s.get_mapping_uid(mapping.a().href(), mapping.b().href()))
+            .transpose()?
+            .flatten();
+
+        let (result_a, result_b) = tokio::try_join!(
+            items_for_collection(
+                status,
+                pair.storage_a().as_ref(),
+                mapping.a().href(),
+                Side::A,
+                mapping_uid
+            ),
+            items_for_collection(
+                status,
+                pair.storage_b().as_ref(),
+                mapping.b().href(),
+                Side::B,
+                mapping_uid
+            ),
+        )?;
+
+        let items_a = result_a.items;
+        let items_b = result_b.items;
+        let new_sync_token_a = result_a.new_sync_token;
+        let new_sync_token_b = result_b.new_sync_token;
+
+        let status_uids = match (status, mapping_uid) {
+            (Some(s), Some(m)) => {
+                let uids = s.all_uids(m)?;
+                if !uids.is_empty() && pair.on_empty == OnEmpty::Skip {
+                    // Status has entries and we've been told to skip emptying
+                    if items_a.is_empty() && !items_b.is_empty() {
+                        warn!(
+                            "Collection {} has been emptied on storage a.",
+                            mapping.alias
+                        );
+                        return Ok(None);
+                    }
+                    if !items_a.is_empty() && items_b.is_empty() {
+                        warn!(
+                            "Collection {} has been emptied on storage b.",
+                            mapping.alias
+                        );
+                        return Ok(None);
+                    }
+                }
+                uids
+            }
+            _ => Vec::with_capacity(0),
+        };
+
+        let CollectionPlan {
+            op,
+            deletion,
+            deletion_barrier,
+            mapping_uid_source,
+        } = determine_collection_operation(
+            mapping.a.exists,
+            mapping.b.exists,
+            mapping_uid,
+            pair.on_delete,
+            mapping.clone(),
+        );
+
+        // Ensure that tokens are only applied after all other collection operations.
+        let deletion_barrier = deletion_barrier.or_else(|| {
+            if new_sync_token_a.is_some() || new_sync_token_b.is_some() {
+                Some(DeletionBarrier::new())
+            } else {
+                None
+            }
+        });
+
+        Ok(Some(CollectionGenerator {
+            phase: CollectionPhase::CollectionOp,
+            collection_op: op,
+            collection_deletion: deletion,
+            mapping_uid_source,
+            deletion_barrier,
+            items_a,
+            items_b,
+            status_uids,
+            mapping,
+            mode: pair.mode.clone(),
+            new_sync_token_a,
+            new_sync_token_b,
+        }))
+    }
+
     /// Returns true if properties should be skipped.
     fn skip_properties(&self) -> bool {
         self.collection_deletion.is_some()
@@ -205,113 +303,13 @@ fn determine_collection_operation(
     }
 }
 
-/// Create a `CollectionPlanState` for a single collection.
-///
-/// This function performs the initial data loading and state setup for generating
-/// operations for a single collection.
-#[allow(clippy::too_many_lines)]
-pub(super) async fn create_collection_plan(
-    pair: &StoragePair,
-    mapping: Arc<ResolvedMapping>,
-    status: Option<&StatusDatabase>,
-) -> Result<Option<CollectionPlanState>, PlanError> {
-    let mapping_uid = status
-        .map(|s| s.get_mapping_uid(mapping.a().href(), mapping.b().href()))
-        .transpose()?
-        .flatten();
-
-    let (result_a, result_b) = tokio::try_join!(
-        items_for_collection(
-            status,
-            pair.storage_a().as_ref(),
-            mapping.a().href(),
-            Side::A,
-            mapping_uid
-        ),
-        items_for_collection(
-            status,
-            pair.storage_b().as_ref(),
-            mapping.b().href(),
-            Side::B,
-            mapping_uid
-        ),
-    )?;
-
-    let items_a = result_a.items;
-    let items_b = result_b.items;
-    let new_sync_token_a = result_a.new_sync_token;
-    let new_sync_token_b = result_b.new_sync_token;
-
-    let status_uids = match (status, mapping_uid) {
-        (Some(s), Some(m)) => {
-            let uids = s.all_uids(m)?;
-            if !uids.is_empty() && pair.on_empty == OnEmpty::Skip {
-                // Status has entries and we've been told to skip emptying
-                if items_a.is_empty() && !items_b.is_empty() {
-                    warn!(
-                        "Collection {} has been emptied on storage a.",
-                        mapping.alias
-                    );
-                    return Ok(None);
-                }
-                if !items_a.is_empty() && items_b.is_empty() {
-                    warn!(
-                        "Collection {} has been emptied on storage b.",
-                        mapping.alias
-                    );
-                    return Ok(None);
-                }
-            }
-            uids
-        }
-        _ => Vec::with_capacity(0),
-    };
-
-    let CollectionPlan {
-        op,
-        deletion,
-        deletion_barrier,
-        mapping_uid_source,
-    } = determine_collection_operation(
-        mapping.a.exists,
-        mapping.b.exists,
-        mapping_uid,
-        pair.on_delete,
-        mapping.clone(),
-    );
-
-    // Ensure that tokens are only applied after all other collection operations.
-    let deletion_barrier = deletion_barrier.or_else(|| {
-        if new_sync_token_a.is_some() || new_sync_token_b.is_some() {
-            Some(DeletionBarrier::new())
-        } else {
-            None
-        }
-    });
-
-    Ok(Some(CollectionPlanState {
-        phase: CollectionPhase::CollectionOp,
-        collection_op: op,
-        collection_deletion: deletion,
-        mapping_uid_source,
-        deletion_barrier,
-        items_a,
-        items_b,
-        status_uids,
-        mapping,
-        mode: pair.mode.clone(),
-        new_sync_token_a,
-        new_sync_token_b,
-    }))
-}
-
 /// Generate the next operation from a collection's state.
 ///
 /// Returns `Some(operation)` if there's a next operation for this collection,
 /// or `None` if the collection is exhausted.
 #[allow(clippy::too_many_lines)]
 pub(super) async fn generate_next_collection_operation(
-    state: &mut CollectionPlanState,
+    state: &mut CollectionGenerator,
     pair: &StoragePair,
     status: Option<&StatusDatabase>,
 ) -> Option<Result<Operation, PlanError>> {

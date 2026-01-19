@@ -9,6 +9,7 @@ use std::sync::Arc;
 use futures_util::stream::{Stream, StreamExt};
 
 use crate::sync::{
+    analysis::ResolvedMapping,
     conflict::ConflictResolver,
     declare::StoragePair,
     operation::{ItemOp, Operation, PropertyOp},
@@ -16,8 +17,8 @@ use crate::sync::{
 };
 
 use super::{
-    PlanError, ResolvedMapping,
-    collection::{CollectionPlanState, create_collection_plan, generate_next_collection_operation},
+    PlanError,
+    collection::{CollectionGenerator, generate_next_collection_operation},
 };
 
 /// Internal state for the Plan stream implementation.
@@ -25,7 +26,7 @@ pub(super) struct PlanStreamState {
     pub(super) pair: StoragePair,
     pub(super) status: Option<Arc<StatusDatabase>>,
     pub(super) mappings: std::vec::IntoIter<Arc<ResolvedMapping>>,
-    pub(super) current_collection: Option<CollectionPlanState>,
+    pub(super) current_collection: Option<CollectionGenerator>,
     pub(super) stale_mappings: Option<Vec<MappingUid>>,
 }
 
@@ -55,7 +56,7 @@ impl PlanStreamState {
             if let Some(mapping) = self.mappings.next() {
                 // No current collection or it's exhausted, try the next one.
 
-                match create_collection_plan(&self.pair, mapping, self.status.as_deref()).await {
+                match CollectionGenerator::new(&self.pair, mapping, self.status.as_deref()).await {
                     Ok(Some(collection_plan)) => {
                         self.current_collection = Some(collection_plan);
                         // Next loop will yield operation from this collection.

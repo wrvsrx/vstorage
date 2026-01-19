@@ -24,6 +24,7 @@
 //!
 //! [orig]: https://unterwaditzer.net/2016/sync-algorithm.html
 
+pub mod analysis;
 pub mod conflict;
 pub mod declare;
 mod error;

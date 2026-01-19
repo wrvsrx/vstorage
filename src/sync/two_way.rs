@@ -6,19 +6,22 @@ use std::sync::Arc;
 
 use log::warn;
 
-use crate::sync::{mode::Mode, status::ItemPairStatus};
+use crate::sync::{
+    mode::Mode,
+    status::{ItemPairStatus, StatusVersions},
+};
 
 use super::{
+    analysis::{
+        ExistingItem, ExistingItemPresence, ItemAnalysis, ItemSource, ItemWithData, NewItem,
+        PropertyChange, ResolvedMapping, SideState, StatusAction,
+    },
     conflict::ConflictInfo,
     operation::{
         DeleteA, DeleteB, ItemOp, MappingUidSource, PropertyOp, StatusOnly, WriteInA, WriteInB,
         WriteMode,
     },
     ordering::{DeletionBarrier, DeletionCompletionHandle},
-    plan::{
-        ExistingItem, ExistingItemPresence, ItemAnalysis, ItemSource, ItemWithData, NewItem,
-        ResolvedMapping, SideState, StatusAction, StatusVersions, changes::PropertyChange,
-    },
     status::{MappingUid, Side},
 };
 

@@ -10,9 +10,9 @@
 use std::sync::Arc;
 
 use super::{
+    analysis::{ItemAnalysis, PropertyChange, ResolvedMapping},
     operation::{ItemOp, MappingUidSource, PropertyOp},
     ordering::DeletionBarrier,
-    plan::{ItemAnalysis, ResolvedMapping, changes::PropertyChange},
     status::MappingUid,
 };
 

@@ -2,9 +2,7 @@
 //
 // SPDX-License-Identifier: EUPL-1.2
 
-//! State change detection types.
-//!
-//! Types that represent detected differences between current and previous synchronisation states.
+//! Property analysis types.
 
 use crate::base::Property;
 

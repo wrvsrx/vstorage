@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use crate::Href;
 use crate::base::Property;
-use crate::sync::plan::{ItemWithData, StatusVersions};
+use crate::sync::analysis::{ItemWithData, ResolvedMapping};
+use crate::sync::status::StatusVersions;
 
 use super::operation::{ItemOp, MappingUidSource, PropertyOp, WriteInA, WriteInB, WriteMode};
-use super::plan::ResolvedMapping;
 use super::status::{MappingUid, Side};
 
 pub use super::plan::resolve_conflicts;

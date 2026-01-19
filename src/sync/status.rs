@@ -7,7 +7,6 @@ use sqlite::{Connection, ConnectionThreadSafe, OpenFlags, State};
 use crate::{
     Etag, Href,
     base::{ItemHash, ItemHashError, ItemVersion},
-    sync::plan::StatusVersions,
 };
 
 // const SCHEMA_VERSION: i64 = 3;
@@ -115,6 +114,13 @@ impl From<ItemPairStatus> for StatusVersions {
             b: value.b,
         }
     }
+}
+
+/// Type-safe wrapper for item versions, ensuring consistent A/B ordering.
+#[derive(PartialEq, Debug, Clone)]
+pub struct StatusVersions {
+    pub a: ItemVersion,
+    pub b: ItemVersion,
 }
 
 pub(super) struct PropertyStatus {

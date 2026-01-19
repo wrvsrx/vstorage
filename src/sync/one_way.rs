@@ -4,15 +4,15 @@
 
 use std::sync::Arc;
 
-use crate::sync::mode::Mode;
+use crate::sync::{mode::Mode, status::StatusVersions};
 
 use super::{
+    analysis::{
+        ExistingItem, ExistingItemPresence, ItemAnalysis, ItemSource, NewItem, PropertyChange,
+        ResolvedMapping, SideState, StatusAction,
+    },
     operation::{DeleteB, ItemOp, MappingUidSource, PropertyOp, StatusOnly, WriteInB, WriteMode},
     ordering::{DeletionBarrier, DeletionCompletionHandle},
-    plan::{
-        ExistingItem, ExistingItemPresence, ItemAnalysis, ItemSource, NewItem, ResolvedMapping,
-        SideState, StatusAction, StatusVersions, changes::PropertyChange,
-    },
     status::{MappingUid, Side},
 };
 

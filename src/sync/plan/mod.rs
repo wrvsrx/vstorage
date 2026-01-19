@@ -4,9 +4,9 @@
 
 //! Plan for a synchronisation.
 //!
-//! Collection mapping resolution and types for sync operations.
+//! Handles the generation of synchronisation operations.
+//! See also: [`crate::sync::analysis`].
 
-pub(crate) mod changes;
 mod collection;
 pub(crate) mod items;
 mod mapping;
@@ -29,12 +29,6 @@ use crate::{
 use self::{mapping::create_mappings_for_pair, stream::PlanStreamState};
 use super::declare::StoragePair;
 
-// Re-exports.
-pub use items::{
-    ExistingItem, ExistingItemPresence, ItemAnalysis, ItemSource, ItemWithData, NewItem, SideState,
-    StatusAction, StatusVersions,
-};
-pub use mapping::{ResolvedCollection, ResolvedMapping};
 pub use stream::resolve_conflicts;
 
 /// Error that occurs when planning synchronisation operations.

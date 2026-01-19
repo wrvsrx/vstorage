@@ -13,6 +13,7 @@ use crate::{
     ErrorKind,
     base::Property,
     sync::{
+        analysis::{PropertyChange, ResolvedMapping},
         declare::StoragePair,
         mode::Mode,
         operation::PropertyOp,
@@ -21,7 +22,7 @@ use crate::{
     },
 };
 
-use super::{PlanError, changes::PropertyChange, mapping::ResolvedMapping};
+use super::PlanError;
 
 /// Detect the state change for a property.
 ///

@@ -10,12 +10,12 @@ use std::sync::Arc;
 
 use crate::Href;
 use crate::base::{ItemVersion, Property};
+use crate::sync::analysis::{ItemSource, ResolvedMapping, StatusAction};
 use crate::sync::conflict::ConflictInfo;
 use crate::sync::ordering::CompletionDroppedError;
-use crate::sync::plan::ItemSource;
+use crate::sync::status::StatusVersions;
 
 use super::ordering::{CompletionHandle, DeletionCompletionHandle, DeletionWaitHandle, WaitHandle};
-use super::plan::{ResolvedMapping, StatusAction, StatusVersions};
 use super::status::{MappingUid, Side};
 
 /// Operation to be executed on a pair.
