@@ -1,10 +1,10 @@
-# Copyright 2023-2025 Hugo Osvaldo Barrera
+# Copyright 2023-2026 Hugo Osvaldo Barrera
 #
 # SPDX-License-Identifier: EUPL-1.2
 
 [package]
 name = "vstorage"
-version = "0.5.0"
+version = "0.6.0"
 authors = ["Hugo Osvaldo Barrera <hugo@whynothugo.nl>"]
 edition = "2024"
 description = "Common API for various icalendar/vcard storages."

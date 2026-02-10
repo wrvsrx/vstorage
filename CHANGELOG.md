@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.6.0
+
+- Implement experimental incremental updates for JMAP, and scaffold for
+  implementing this for other storages.
+- Require libdav 0.10.2, fixes issues creating and updating WebDAV items.
+
 ## v0.5.1
 
 - Trim whitespace (including newlines) when reading vdir properties.
