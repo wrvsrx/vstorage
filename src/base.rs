@@ -342,7 +342,7 @@ impl std::fmt::Display for Property {
 /// Proper parsing of components is out of scope, since supporting potentially invalid items is
 /// required. Additional parsing should be done by inspecting the raw data inside an item via
 /// [`Item::as_str`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Item {
     raw: String,
 }
@@ -486,7 +486,6 @@ impl From<String> for Item {
 }
 
 /// Item fetched from a storage plus its metadata.
-#[derive(Debug)]
 pub struct FetchedItem {
     /// See [`Href`]
     pub href: Href,
@@ -494,6 +493,15 @@ pub struct FetchedItem {
     pub item: Item,
     /// See [`Etag`]
     pub etag: Etag,
+}
+
+impl std::fmt::Debug for FetchedItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FetchedItem")
+            .field("href", &self.href)
+            .field("etag", &self.etag)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Property and its value fetched from a storage.

@@ -19,12 +19,22 @@ pub struct ItemWithData {
 }
 
 /// Item with optional data (may need fetching).
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq)]
 pub struct ItemSource {
     /// Metadata and state for this item.
     pub state: ItemState,
     /// Data for this version of the item, if available.
     pub data: Option<Item>,
+}
+
+impl std::fmt::Debug for ItemSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let data = if self.data.is_some() { "Some" } else { "None" };
+        f.debug_struct("ItemSource")
+            .field("state", &self.state)
+            .field("data", &data)
+            .finish()
+    }
 }
 
 impl From<ItemWithData> for ItemSource {
@@ -123,7 +133,7 @@ pub enum ExistingItemPresence {
 }
 
 /// Current state of an item on one side (for existing items only).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum SideState {
     /// Item changed from status (data was fetched).
     Changed { state: ItemState, data: Item },
@@ -164,6 +174,15 @@ impl SideState {
     pub fn into_item_ver(self) -> ItemVersion {
         match self {
             SideState::Changed { state, .. } | SideState::Unchanged { state } => state.version,
+        }
+    }
+}
+
+impl std::fmt::Debug for SideState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Changed { state, .. } => f.debug_struct("Changed").field("state", state).finish(),
+            Self::Unchanged { state } => f.debug_struct("Unchanged").field("state", state).finish(),
         }
     }
 }
