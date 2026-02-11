@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// Item state with data present.
-#[derive(PartialEq, Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ItemWithData {
     /// Metadata and state for this item.
     pub state: ItemState,
@@ -19,22 +19,12 @@ pub struct ItemWithData {
 }
 
 /// Item with optional data (may need fetching).
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ItemSource {
     /// Metadata and state for this item.
     pub state: ItemState,
     /// Data for this version of the item, if available.
     pub data: Option<Item>,
-}
-
-impl std::fmt::Debug for ItemSource {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let data = if self.data.is_some() { "Some" } else { "None" };
-        f.debug_struct("ItemSource")
-            .field("state", &self.state)
-            .field("data", &data)
-            .finish()
-    }
 }
 
 impl From<ItemWithData> for ItemSource {
@@ -51,15 +41,6 @@ impl ItemSource {
     #[must_use]
     pub fn to_item_ver(&self) -> ItemVersion {
         self.state.version.clone()
-    }
-}
-
-impl std::fmt::Debug for ItemWithData {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ItemWithData")
-            .field("state", &self.state)
-            .field("data", &"<omitted>")
-            .finish()
     }
 }
 
@@ -174,15 +155,6 @@ impl SideState {
     pub fn into_item_ver(self) -> ItemVersion {
         match self {
             SideState::Changed { state, .. } | SideState::Unchanged { state } => state.version,
-        }
-    }
-}
-
-impl std::fmt::Debug for SideState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Changed { state, .. } => f.debug_struct("Changed").field("state", state).finish(),
-            Self::Unchanged { state } => f.debug_struct("Unchanged").field("state", state).finish(),
         }
     }
 }

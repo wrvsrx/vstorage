@@ -284,7 +284,7 @@ pub struct CollectionChanges {
 /// These were known as "metadata" in the original vdirsyncer implementation.
 ///
 /// See also [`Storage::get_property`] and [`Storage::set_property`].
-#[derive(Clone, Copy, std::fmt::Debug, std::hash::Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, std::hash::Hash, PartialEq, Eq)]
 pub enum Property {
     AddressBook(AddressBookProperty),
     Calendar(CalendarProperty),
@@ -427,6 +427,13 @@ impl Item {
     }
 }
 
+impl std::fmt::Debug for Item {
+    /// Hide actual item data from logs.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Item")
+    }
+}
+
 /// The hash of an item. See [`Item::hash`].
 #[derive(Default, PartialEq, Clone)]
 pub struct ItemHash(Arc<[u8; 32]>);
@@ -486,6 +493,7 @@ impl From<String> for Item {
 }
 
 /// Item fetched from a storage plus its metadata.
+#[derive(Debug)]
 pub struct FetchedItem {
     /// See [`Href`]
     pub href: Href,
@@ -493,15 +501,6 @@ pub struct FetchedItem {
     pub item: Item,
     /// See [`Etag`]
     pub etag: Etag,
-}
-
-impl std::fmt::Debug for FetchedItem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FetchedItem")
-            .field("href", &self.href)
-            .field("etag", &self.etag)
-            .finish_non_exhaustive()
-    }
 }
 
 /// Property and its value fetched from a storage.
