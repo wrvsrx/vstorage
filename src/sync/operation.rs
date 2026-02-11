@@ -412,43 +412,37 @@ impl std::fmt::Display for CollectionOp {
 impl std::fmt::Display for ItemOp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ItemOp::WriteInA(inner) => {
-                let uid = &inner.source_b.state.uid;
-                match &inner.mode {
-                    WriteMode::CreateNew { .. } | WriteMode::CreateRefresh { .. } => {
-                        write!(f, "create in storage A (uid: {uid})")
-                    }
-                    WriteMode::UpdateNew { .. }
-                    | WriteMode::UpdateExisting { .. }
-                    | WriteMode::UpdateForce { .. } => {
-                        write!(f, "update in storage A (uid: {uid})")
-                    }
+            ItemOp::WriteInA(inner) => match &inner.mode {
+                WriteMode::CreateNew { .. } | WriteMode::CreateRefresh { .. } => {
+                    write!(f, "write to a (create new)")
                 }
-            }
-            ItemOp::WriteInB(inner) => {
-                let uid = &inner.source_a.state.uid;
-                match &inner.mode {
-                    WriteMode::CreateNew { .. } | WriteMode::CreateRefresh { .. } => {
-                        write!(f, "create in storage B (uid: {uid})")
-                    }
-                    WriteMode::UpdateNew { .. }
-                    | WriteMode::UpdateExisting { .. }
-                    | WriteMode::UpdateForce { .. } => {
-                        write!(f, "update in storage B (uid: {uid})")
-                    }
+                WriteMode::UpdateNew { .. }
+                | WriteMode::UpdateExisting { .. }
+                | WriteMode::UpdateForce { .. } => {
+                    write!(f, "write to a (update existing)")
                 }
+            },
+            ItemOp::WriteInB(inner) => match &inner.mode {
+                WriteMode::CreateNew { .. } | WriteMode::CreateRefresh { .. } => {
+                    write!(f, "write to b (create new)")
+                }
+                WriteMode::UpdateNew { .. }
+                | WriteMode::UpdateExisting { .. }
+                | WriteMode::UpdateForce { .. } => {
+                    write!(f, "write to b (update existing)")
+                }
+            },
+            ItemOp::DeleteA(_) => {
+                write!(f, "delete from a")
             }
-            ItemOp::DeleteA(inner) => {
-                write!(f, "delete from storage A (uid: {})", inner.uid)
+            ItemOp::DeleteB(_) => {
+                write!(f, "delete from b")
             }
-            ItemOp::DeleteB(inner) => {
-                write!(f, "delete from storage B (uid: {})", inner.uid)
+            ItemOp::StatusOnly(_) => {
+                write!(f, "status only")
             }
-            ItemOp::StatusOnly(inner) => {
-                write!(f, "status only: {}", inner.action)
-            }
-            ItemOp::Conflict { info, .. } => {
-                write!(f, "conflict (uid: {})", info.a.state.uid)
+            ItemOp::Conflict { .. } => {
+                write!(f, "conflict")
             }
         }
     }
@@ -457,55 +451,37 @@ impl std::fmt::Display for ItemOp {
 impl std::fmt::Display for PropertyOp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PropertyOp::Write {
-                property,
-                value,
-                side,
-                mapping,
-                ..
-            } => {
-                let alias = mapping.alias();
-                write!(
-                    f,
-                    "write property {property:?} to storage {side} on collection '{alias}': {value}",
-                )
+            PropertyOp::Write { value, side, .. } => {
+                write!(f, "write to {side} (value: {value:?})")
             }
-            PropertyOp::Delete {
-                property,
-                side,
-                mapping,
-                ..
-            } => {
-                let alias = mapping.alias();
-                write!(
-                    f,
-                    "delete property {property:?} from storage {side} on collection '{alias}'",
-                )
+            PropertyOp::Delete { side, .. } => {
+                write!(f, "delete from {side}")
             }
-            PropertyOp::ClearStatus {
-                property, mapping, ..
-            } => {
-                let alias = mapping.alias();
-                write!(
-                    f,
-                    "clear property {property:?} from status for collection '{alias}'",
-                )
+            PropertyOp::ClearStatus { .. } => {
+                write!(f, "clear from status")
             }
-            PropertyOp::UpdateStatus {
-                property, mapping, ..
-            } => {
-                let alias = mapping.alias();
-                write!(
-                    f,
-                    "update property {property:?} in status for collection '{alias}'",
-                )
+            PropertyOp::UpdateStatus { value, .. } => {
+                write!(f, "update in status (value: {value:?})")
             }
             PropertyOp::PropertyConflict {
-                property, mapping, ..
+                value_a, value_b, ..
             } => {
-                let alias = mapping.alias();
-                write!(f, "property {property:?} conflict on collection '{alias}'")
+                write!(f, "conflict (a: {value_a:?}, b: {value_b:?})")
             }
+        }
+    }
+}
+
+impl PropertyOp {
+    /// Return the property for this operation.
+    #[must_use]
+    pub fn property(&self) -> &Property {
+        match self {
+            PropertyOp::Write { property, .. }
+            | PropertyOp::Delete { property, .. }
+            | PropertyOp::ClearStatus { property, .. }
+            | PropertyOp::UpdateStatus { property, .. }
+            | PropertyOp::PropertyConflict { property, .. } => property,
         }
     }
 }
