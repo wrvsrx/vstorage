@@ -13,7 +13,7 @@ homepage = "https://sr.ht/~whynothugo/pimsync/"
 repository = "https://git.sr.ht/~whynothugo/vstorage"
 keywords = ["vdir", "filesystem", "icalendar", "caldav"]
 license = "EUPL-1.2"
-rust-version = "1.86.0"
+rust-version = "1.88.0"
 
 [features]
 default = ["jmap"]
