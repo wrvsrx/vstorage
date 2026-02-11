@@ -72,6 +72,17 @@ impl From<CalendarProperty> for Property {
     }
 }
 
+impl std::fmt::Display for CalendarProperty {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CalendarProperty::Colour => f.write_str("colour"),
+            CalendarProperty::DisplayName => f.write_str("display name"),
+            CalendarProperty::Description => f.write_str("description"),
+            CalendarProperty::Order => f.write_str("order"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::base::Storage;

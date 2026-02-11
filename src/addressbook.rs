@@ -57,3 +57,12 @@ impl From<AddressBookProperty> for Property {
         Property::AddressBook(value)
     }
 }
+
+impl std::fmt::Display for AddressBookProperty {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AddressBookProperty::DisplayName => f.write_str("display name"),
+            AddressBookProperty::Description => f.write_str("description"),
+        }
+    }
+}

@@ -322,6 +322,15 @@ impl Property {
     }
 }
 
+impl std::fmt::Display for Property {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Property::AddressBook(p) => write!(f, "{p}"),
+            Property::Calendar(p) => write!(f, "{p}"),
+        }
+    }
+}
+
 /// Immutable item which may be stored in a [`Storage`].
 ///
 /// The inner data is either a `VCALENDAR` or `VCARD`.
