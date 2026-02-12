@@ -172,15 +172,15 @@ fn is_valid_resource_name(name: &str) -> bool {
 }
 
 pub(crate) fn name_for_creation(collection: &str, item: &Item, opts: CreateItemOptions) -> String {
-    if let Some(name) = opts.href {
-        if is_valid_resource_name(&name) {
-            return join_hrefs(collection, &name);
-        }
+    if let Some(name) = opts.href
+        && is_valid_resource_name(&name)
+    {
+        return join_hrefs(collection, &name);
     }
-    if let Some(name) = item.uid() {
-        if is_valid_resource_name(&name) {
-            return join_hrefs(collection, &name);
-        }
+    if let Some(name) = item.uid()
+        && is_valid_resource_name(&name)
+    {
+        return join_hrefs(collection, &name);
     }
     join_hrefs(collection, &item.hash().to_string())
 }

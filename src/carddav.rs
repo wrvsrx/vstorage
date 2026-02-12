@@ -9,27 +9,31 @@ use std::path::Path;
 use async_trait::async_trait;
 use http::{Request, Response, StatusCode, Uri};
 use hyper::body::Incoming;
-use libdav::CardDavClient;
-use libdav::carddav::{
-    CheckCardDavSupport, CreateAddressBook, FindAddressBookHomeSet, FindAddressBooks,
-    GetAddressBookResources,
-};
-use libdav::dav::{
-    Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty, mime_types,
+use libdav::{
+    CardDavClient,
+    carddav::{
+        CheckCardDavSupport, CreateAddressBook, FindAddressBookHomeSet, FindAddressBooks,
+        GetAddressBookResources,
+    },
+    dav::{
+        Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty, mime_types,
+    },
 };
 use tower::Service;
 
-use crate::addressbook::AddressBookProperty;
-use crate::base::{
-    Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Property,
-    Storage,
+use crate::{
+    CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
+    addressbook::AddressBookProperty,
+    base::{
+        Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Property,
+        Storage,
+    },
+    dav::{
+        collection_href_for_item, collection_id_for_href, name_for_creation, parse_list_items,
+        path_for_collection_in_home_set,
+    },
+    disco::{DiscoveredCollection, Discovery},
 };
-use crate::dav::{
-    collection_href_for_item, collection_id_for_href, name_for_creation, parse_list_items,
-    path_for_collection_in_home_set,
-};
-use crate::disco::{DiscoveredCollection, Discovery};
-use crate::{CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result};
 
 pub use crate::dav::CollectionIdSegment;
 

@@ -8,29 +8,39 @@
 //! - The `href` for a collection is its absolute path. This may change in future.
 //!
 //! [`vdir`]: https://vdirsyncer.pimutils.org/en/stable/vdir.html
+
+use std::{
+    collections::{HashMap, VecDeque},
+    ffi::OsStr,
+    fs::Metadata,
+    os::unix::prelude::MetadataExt,
+    path::Path,
+    time::Duration,
+};
+
 use async_trait::async_trait;
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 use futures_util::{StreamExt as _, TryStreamExt as _};
 use libdav::xmlutils::normalise_newlines;
-use std::collections::{HashMap, VecDeque};
-use std::ffi::OsStr;
-use std::fs::Metadata;
-use std::os::unix::prelude::MetadataExt;
-use std::path::Path;
-use std::time::Duration;
-use tokio::fs::{File, create_dir, metadata, read_dir, read_to_string, remove_dir, remove_file};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt};
-use tokio::sync::RwLock;
-use tokio::sync::oneshot::{self, Sender};
-
-use crate::atomic::AtomicFile;
-use crate::base::{
-    Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Property,
-    Storage,
+use tokio::{
+    fs::{File, create_dir, metadata, read_dir, read_to_string, remove_dir, remove_file},
+    io::{AsyncReadExt as _, AsyncWriteExt},
+    sync::{
+        RwLock,
+        oneshot::{self, Sender},
+    },
 };
-use crate::disco::{DiscoveredCollection, Discovery};
-use crate::watch::StorageMonitor;
-use crate::{CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result};
+
+use crate::{
+    CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
+    atomic::AtomicFile,
+    base::{
+        Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Property,
+        Storage,
+    },
+    disco::{DiscoveredCollection, Discovery},
+    watch::StorageMonitor,
+};
 
 #[cfg_attr(target_os = "linux", path = "vdir/linux.rs")]
 #[cfg_attr(not(target_os = "linux"), path = "vdir/non_linux.rs")]
@@ -152,10 +162,10 @@ impl Storage for VdirStorage {
     async fn delete_collection(&self, href: &str) -> Result<()> {
         let path = build_collection_path(&self.path, href)?;
         for prop in Property::known_properties(self.kind) {
-            if let Err(err) = self.unset_property(href, *prop).await {
-                if err.kind != ErrorKind::DoesNotExist {
-                    return Err(err);
-                }
+            if let Err(err) = self.unset_property(href, *prop).await
+                && err.kind != ErrorKind::DoesNotExist
+            {
+                return Err(err);
             }
         }
         remove_dir(path).await.map_err(Error::from)
@@ -393,10 +403,12 @@ impl VdirStorage {
 }
 
 fn valid_creation_filename(item: &Item, opts: CreateItemOptions) -> String {
-    if let Some(name) = opts.href {
-        if name != "." && name != ".." && !name.is_empty() {
-            return name;
-        }
+    if let Some(name) = opts.href
+        && name != "."
+        && name != ".."
+        && !name.is_empty()
+    {
+        return name;
     }
     let name = item
         .ident()

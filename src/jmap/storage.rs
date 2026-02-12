@@ -9,9 +9,7 @@
 //!
 //! This module is only available when the `jmap` feature is enabled.
 
-use std::collections::HashMap;
-use std::str::FromStr;
-use std::sync::Arc;
+use std::{collections::HashMap, str::FromStr, sync::Arc};
 
 use async_trait::async_trait;
 use calcard::{icalendar::ICalendar, jscalendar::JSCalendar};
@@ -23,7 +21,6 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 use tower::Service;
 
-use super::cache::StateCache;
 use crate::{
     CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
     base::{
@@ -32,7 +29,7 @@ use crate::{
     },
     calendar::CalendarProperty,
     disco::{DiscoveredCollection, Discovery},
-    jmap::cache::StateChanges,
+    jmap::cache::{StateCache, StateChanges},
 };
 
 /// Builder for [`JmapStorage`].
@@ -523,39 +520,39 @@ where
             }
             Err(err) => {
                 // Check if this is a stateMismatch error
-                if let libjmap::error::Error::ServerError { ref error_type, .. } = err {
-                    if error_type == "stateMismatch" {
-                        let (change_status, new_state) =
-                            Self::cached_changed_since(client, cache, object_id, &etag.0).await?;
+                if let libjmap::error::Error::ServerError { ref error_type, .. } = err
+                    && error_type == "stateMismatch"
+                {
+                    let (change_status, new_state) =
+                        Self::cached_changed_since(client, cache, object_id, &etag.0).await?;
 
-                        match change_status {
-                            ChangeStatus::NotChanged => {
-                                // Item hasn't changed, retry with the new state.
-                                let record = client
-                                    .update_record::<Calendar>(
-                                        object_id,
-                                        collection_id,
-                                        &json_jscalendar,
-                                        Some(&new_state),
-                                    )
-                                    .await
-                                    .map_err(|err| Error::new(ErrorKind::Io, err))?;
+                    match change_status {
+                        ChangeStatus::NotChanged => {
+                            // Item hasn't changed, retry with the new state.
+                            let record = client
+                                .update_record::<Calendar>(
+                                    object_id,
+                                    collection_id,
+                                    &json_jscalendar,
+                                    Some(&new_state),
+                                )
+                                .await
+                                .map_err(|err| Error::new(ErrorKind::Io, err))?;
 
-                                // Record the state transition
-                                cache.add_transition(
-                                    new_state,
-                                    record.state.clone(),
-                                    StateChanges::updated(object_id.to_string()),
-                                );
+                            // Record the state transition
+                            cache.add_transition(
+                                new_state,
+                                record.state.clone(),
+                                StateChanges::updated(object_id.to_string()),
+                            );
 
-                                return Ok(Etag::from(record.state));
-                            }
-                            ChangeStatus::Changed | ChangeStatus::Deleted => {
-                                return Err(Error::new(
-                                    ErrorKind::InvalidData,
-                                    "Etag does not match; item has been modified",
-                                ));
-                            }
+                            return Ok(Etag::from(record.state));
+                        }
+                        ChangeStatus::Changed | ChangeStatus::Deleted => {
+                            return Err(Error::new(
+                                ErrorKind::InvalidData,
+                                "Etag does not match; item has been modified",
+                            ));
                         }
                     }
                 }
@@ -586,37 +583,37 @@ where
                 Ok(())
             }
             Err(err) => {
-                if let libjmap::error::Error::ServerError { ref error_type, .. } = err {
-                    if error_type == "stateMismatch" {
-                        let (change_status, new_state) =
-                            Self::cached_changed_since(client, cache, object_id, &etag.0).await?;
+                if let libjmap::error::Error::ServerError { ref error_type, .. } = err
+                    && error_type == "stateMismatch"
+                {
+                    let (change_status, new_state) =
+                        Self::cached_changed_since(client, cache, object_id, &etag.0).await?;
 
-                        match change_status {
-                            ChangeStatus::NotChanged => {
-                                // Item hasn't changed, retry with the new state
-                                let final_state = client
-                                    .delete_record::<Calendar>(object_id, Some(&new_state))
-                                    .await
-                                    .map_err(|err| Error::new(ErrorKind::Io, err))?;
+                    match change_status {
+                        ChangeStatus::NotChanged => {
+                            // Item hasn't changed, retry with the new state
+                            let final_state = client
+                                .delete_record::<Calendar>(object_id, Some(&new_state))
+                                .await
+                                .map_err(|err| Error::new(ErrorKind::Io, err))?;
 
-                                // Record the state transition
-                                cache.add_transition(
-                                    new_state,
-                                    final_state,
-                                    StateChanges::destroyed(object_id.to_string()),
-                                );
+                            // Record the state transition
+                            cache.add_transition(
+                                new_state,
+                                final_state,
+                                StateChanges::destroyed(object_id.to_string()),
+                            );
 
-                                return Ok(());
-                            }
-                            ChangeStatus::Changed => {
-                                return Err(Error::new(
-                                    ErrorKind::InvalidData,
-                                    "Etag does not match; item has been modified",
-                                ));
-                            }
-                            ChangeStatus::Deleted => {
-                                return Ok(()); // Item was already deleted 🤷.
-                            }
+                            return Ok(());
+                        }
+                        ChangeStatus::Changed => {
+                            return Err(Error::new(
+                                ErrorKind::InvalidData,
+                                "Etag does not match; item has been modified",
+                            ));
+                        }
+                        ChangeStatus::Deleted => {
+                            return Ok(()); // Item was already deleted 🤷.
                         }
                     }
                 }

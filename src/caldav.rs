@@ -9,26 +9,31 @@ use std::path::Path;
 use async_trait::async_trait;
 use http::{Request, Response, StatusCode, Uri};
 use hyper::body::Incoming;
-use libdav::CalDavClient;
-use libdav::caldav::{
-    CheckCalDavSupport, CreateCalendar, FindCalendarHomeSet, FindCalendars, GetCalendarResources,
-};
-use libdav::dav::{
-    Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty, mime_types,
+use libdav::{
+    CalDavClient,
+    caldav::{
+        CheckCalDavSupport, CreateCalendar, FindCalendarHomeSet, FindCalendars,
+        GetCalendarResources,
+    },
+    dav::{
+        Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty, mime_types,
+    },
 };
 use tower::Service;
 
-use crate::base::{
-    Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Property,
-    Storage,
+use crate::{
+    CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
+    base::{
+        Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Property,
+        Storage,
+    },
+    calendar::CalendarProperty,
+    dav::{
+        collection_href_for_item, collection_id_for_href, name_for_creation, parse_list_items,
+        path_for_collection_in_home_set,
+    },
+    disco::{DiscoveredCollection, Discovery},
 };
-use crate::calendar::CalendarProperty;
-use crate::dav::{
-    collection_href_for_item, collection_id_for_href, name_for_creation, parse_list_items,
-    path_for_collection_in_home_set,
-};
-use crate::disco::{DiscoveredCollection, Discovery};
-use crate::{CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result};
 
 pub use crate::dav::CollectionIdSegment;
 

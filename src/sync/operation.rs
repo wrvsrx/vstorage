@@ -8,15 +8,19 @@
 
 use std::sync::Arc;
 
-use crate::Href;
-use crate::base::{ItemVersion, Property};
-use crate::sync::analysis::{ItemSource, ResolvedMapping, StatusAction};
-use crate::sync::conflict::ConflictInfo;
-use crate::sync::ordering::CompletionDroppedError;
-use crate::sync::status::StatusVersions;
-
-use super::ordering::{CompletionHandle, DeletionCompletionHandle, DeletionWaitHandle, WaitHandle};
-use super::status::{MappingUid, Side};
+use crate::{
+    Href,
+    base::{ItemVersion, Property},
+    sync::{
+        analysis::{ItemSource, ResolvedMapping, StatusAction},
+        conflict::ConflictInfo,
+        ordering::{
+            CompletionDroppedError, CompletionHandle, DeletionCompletionHandle, DeletionWaitHandle,
+            WaitHandle,
+        },
+        status::{MappingUid, Side, StatusVersions},
+    },
+};
 
 /// Operation to be executed on a pair.
 #[derive(Debug, Clone)]

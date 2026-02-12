@@ -6,13 +6,15 @@
 
 use std::sync::Arc;
 
-use crate::Href;
-use crate::base::Property;
-use crate::sync::analysis::{ItemWithData, ResolvedMapping};
-use crate::sync::status::StatusVersions;
-
-use super::operation::{ItemOp, MappingUidSource, PropertyOp, WriteInA, WriteInB, WriteMode};
-use super::status::{MappingUid, Side};
+use crate::{
+    Href,
+    base::Property,
+    sync::{
+        analysis::{ItemWithData, ResolvedMapping},
+        operation::{ItemOp, MappingUidSource, PropertyOp, WriteInA, WriteInB, WriteMode},
+        status::{MappingUid, Side, StatusVersions},
+    },
+};
 
 pub use super::plan::resolve_conflicts;
 

@@ -104,22 +104,21 @@ async fn items_via_list(
         };
 
         for item_ver in listed_items {
-            if let Some(m) = mapping_uid {
-                if let Some(from_status) = status.get_item_by_href(side, &item_ver.href, m)? {
-                    if from_status.etag(side) == &item_ver.etag {
-                        // Unchanged - use hash from status, no data
-                        let version = match side {
-                            Side::A => &from_status.a,
-                            Side::B => &from_status.b,
-                        };
-                        result.items.push(SideState::unchanged(ItemState {
-                            version: version.clone(),
-                            uid: from_status.uid.clone(),
-                            hash: from_status.hash.clone(),
-                        }));
-                        continue;
-                    }
-                }
+            if let Some(m) = mapping_uid
+                && let Some(from_status) = status.get_item_by_href(side, &item_ver.href, m)?
+                && from_status.etag(side) == &item_ver.etag
+            {
+                // Unchanged - use hash from status, no data
+                let version = match side {
+                    Side::A => &from_status.a,
+                    Side::B => &from_status.b,
+                };
+                result.items.push(SideState::unchanged(ItemState {
+                    version: version.clone(),
+                    uid: from_status.uid.clone(),
+                    hash: from_status.hash.clone(),
+                }));
+                continue;
             }
             to_prefetch.push(item_ver.href);
         }

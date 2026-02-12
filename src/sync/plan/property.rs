@@ -18,11 +18,10 @@ use crate::{
         mode::Mode,
         operation::PropertyOp,
         ordering::DeletionBarrier,
+        plan::PlanError,
         status::{MappingUid, StatusDatabase},
     },
 };
-
-use super::PlanError;
 
 /// Detect the state change for a property.
 ///

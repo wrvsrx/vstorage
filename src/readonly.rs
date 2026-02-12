@@ -13,20 +13,15 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use crate::CollectionId;
-use crate::Href;
-use crate::ItemKind;
-use crate::base::Collection;
-use crate::base::CreateItemOptions;
-use crate::base::FetchedItem;
-use crate::base::FetchedProperty;
-use crate::base::Item;
-use crate::base::ItemVersion;
-use crate::base::Property;
-use crate::base::Storage;
-use crate::disco::Discovery;
-use crate::watch::StorageMonitor;
-use crate::{ErrorKind, Etag, Result};
+use crate::{
+    CollectionId, ErrorKind, Etag, Href, ItemKind, Result,
+    base::{
+        Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Property,
+        Storage,
+    },
+    disco::Discovery,
+    watch::StorageMonitor,
+};
 
 /// A wrapper around a [`Storage`] that disallows any write operations.
 ///
