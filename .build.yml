@@ -11,9 +11,7 @@ packages:
   - rust-clippy
   - rsync
 sources:
-  - https://git.sr.ht/~whynothugo/libdav
   - https://git.sr.ht/~whynothugo/vstorage
-  - https://git.sr.ht/~whynothugo/libjmap
 environment:
   CARGO_TERM_COLOR: always
 triggers:
