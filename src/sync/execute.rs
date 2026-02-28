@@ -14,7 +14,7 @@ use crate::{
     base::{CreateItemOptions, ItemVersion, Storage},
     disco::DiscoveredCollection,
     sync::{
-        operation::{DeleteItem, StatusOnly, WriteItem, WriteMode},
+        operation::{DeleteItem, StatusOnly, StatusWrite, StorageWrite, WriteItem},
         ordering::CompletionDroppedError,
     },
 };
@@ -445,7 +445,6 @@ impl Executor {
     }
 
     /// Execute a write operation, writing an item to the target side.
-    #[allow(clippy::too_many_lines)]
     async fn execute_write(
         &self,
         data: WriteItem,
@@ -481,130 +480,56 @@ impl Executor {
         };
 
         let source_ver = data.source.to_item_ver();
-        match &data.mode {
-            WriteMode::CreateNew { collection } => match data.mapping_uid.clone().resolve().await {
-                Ok(mapping_uid) => {
-                    match self
-                        .create_item(
-                            target_storage,
-                            collection,
-                            &item_data,
-                            Operation::Item(data.clone().into()),
-                        )
+
+        // Storage write, with status write afterwards.
+        match data.status_write {
+            StatusWrite::Insert => {
+                // Resolve mapping_uid before the storage write. Also serves
+                // as wait barrier for deferred UIDs (collection being created).
+                let mapping_uid = match data.mapping_uid.clone().resolve().await {
+                    Ok(uid) => uid,
+                    Err(err) => {
+                        (self.on_error)(SyncError::new(Operation::Item(data.into()), err.into()));
+                        return Ok(());
+                    }
+                };
+
+                let op = Operation::Item(data.clone().into());
+                let target_ver = match data.storage_write {
+                    StorageWrite::Create { ref collection } => {
+                        self.create_item(target_storage, collection, &item_data, op)
+                            .await
+                    }
+                    StorageWrite::Update { ref target } => self
+                        .update_item(target_storage, &target.href, &target.etag, &item_data, op)
                         .await
-                    {
-                        Some(target_ver) => {
-                            let (a, b) =
-                                ordered_versions(data.target_side, &target_ver, &source_ver);
-                            status.insert_item(
-                                mapping_uid,
-                                &item_data.ident(),
-                                &item_data.hash(),
-                                a,
-                                b,
-                            )
-                        }
-                        None => Ok(()),
-                    }
-                }
-                Err(err) => {
-                    (self.on_error)(SyncError::new(
-                        Operation::Item(data.clone().into()),
-                        err.into(),
-                    ));
-                    Ok(())
-                }
-            },
-            WriteMode::CreateRefresh { collection, old } => {
-                match self
-                    .create_item(
-                        target_storage,
-                        collection,
-                        &item_data,
-                        Operation::Item(data.clone().into()),
-                    )
-                    .await
-                {
-                    Some(target_ver) => {
-                        let (a, b) = ordered_versions(data.target_side, &target_ver, &source_ver);
-                        status.update_item(&item_data.hash(), &old.a, &old.b, a, b)
-                    }
-                    None => Ok(()),
-                }
+                        .map(|etag| ItemVersion::new(target.href.clone(), etag)),
+                };
+                let Some(target_ver) = target_ver else {
+                    return Ok(());
+                };
+
+                let (a, b) = ordered_versions(data.target_side, &target_ver, &source_ver);
+                status.insert_item(mapping_uid, &item_data.ident(), &item_data.hash(), a, b)
             }
-            WriteMode::UpdateNew { target } => match data.mapping_uid.clone().resolve().await {
-                Ok(mapping_uid) => {
-                    match self
-                        .update_item(
-                            target_storage,
-                            &target.href,
-                            &target.etag,
-                            &item_data,
-                            Operation::Item(data.clone().into()),
-                        )
+            StatusWrite::Update { ref old } => {
+                let op = Operation::Item(data.clone().into());
+                let target_ver = match data.storage_write {
+                    StorageWrite::Create { ref collection } => {
+                        self.create_item(target_storage, collection, &item_data, op)
+                            .await
+                    }
+                    StorageWrite::Update { ref target } => self
+                        .update_item(target_storage, &target.href, &target.etag, &item_data, op)
                         .await
-                    {
-                        Some(etag) => {
-                            let target_ver = ItemVersion::new(target.href.clone(), etag);
-                            let (a, b) =
-                                ordered_versions(data.target_side, &target_ver, &source_ver);
-                            status.insert_item(
-                                mapping_uid,
-                                &item_data.ident(),
-                                &item_data.hash(),
-                                a,
-                                b,
-                            )
-                        }
-                        None => Ok(()),
-                    }
-                }
-                Err(err) => {
-                    (self.on_error)(SyncError::new(
-                        Operation::Item(data.clone().into()),
-                        err.into(),
-                    ));
-                    Ok(())
-                }
-            },
-            WriteMode::UpdateExisting { old } => {
-                let old_target = old.for_side(data.target_side);
-                match self
-                    .update_item(
-                        target_storage,
-                        &old_target.href,
-                        &old_target.etag,
-                        &item_data,
-                        Operation::Item(data.clone().into()),
-                    )
-                    .await
-                {
-                    Some(etag) => {
-                        let target_ver = ItemVersion::new(old_target.href.clone(), etag);
-                        let (a, b) = ordered_versions(data.target_side, &target_ver, &source_ver);
-                        status.update_item(&item_data.hash(), &old.a, &old.b, a, b)
-                    }
-                    None => Ok(()),
-                }
-            }
-            WriteMode::UpdateForce { target, old } => {
-                match self
-                    .update_item(
-                        target_storage,
-                        &target.href,
-                        &target.etag,
-                        &item_data,
-                        Operation::Item(data.clone().into()),
-                    )
-                    .await
-                {
-                    Some(etag) => {
-                        let target_ver = ItemVersion::new(target.href.clone(), etag);
-                        let (a, b) = ordered_versions(data.target_side, &target_ver, &source_ver);
-                        status.update_item(&item_data.hash(), &old.a, &old.b, a, b)
-                    }
-                    None => Ok(()),
-                }
+                        .map(|etag| ItemVersion::new(target.href.clone(), etag)),
+                };
+                let Some(target_ver) = target_ver else {
+                    return Ok(());
+                };
+
+                let (a, b) = ordered_versions(data.target_side, &target_ver, &source_ver);
+                status.update_item(&item_data.hash(), &old.a, &old.b, a, b)
             }
         }
     }

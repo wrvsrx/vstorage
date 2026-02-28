@@ -18,8 +18,8 @@ use super::{
     },
     conflict::ConflictInfo,
     operation::{
-        DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, WriteItem,
-        WriteMode,
+        DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, StatusWrite,
+        StorageWrite, WriteItem,
     },
     ordering::{DeletionBarrier, DeletionCompletionHandle},
     status::{MappingUid, Side},
@@ -167,18 +167,20 @@ impl TwoWaySync {
             NewItem::OnlyA { a } => ItemOp::Write(WriteItem {
                 source: ItemSource::from(a),
                 target_side: Side::B,
-                mode: WriteMode::CreateNew {
+                storage_write: StorageWrite::Create {
                     collection: mapping.b().href().clone(),
                 },
+                status_write: StatusWrite::Insert,
                 mapping_uid: mapping_uid_source,
                 on_complete,
             }),
             NewItem::OnlyB { b } => ItemOp::Write(WriteItem {
                 source: ItemSource::from(b),
                 target_side: Side::A,
-                mode: WriteMode::CreateNew {
+                storage_write: StorageWrite::Create {
                     collection: mapping.a().href().clone(),
                 },
+                status_write: StatusWrite::Insert,
                 mapping_uid: mapping_uid_source,
                 on_complete,
             }),
@@ -272,10 +274,10 @@ impl TwoWaySync {
                         data: Some(data),
                     },
                     target_side: absent_side,
-                    mode: WriteMode::CreateRefresh {
+                    storage_write: StorageWrite::Create {
                         collection: mapping.for_side(absent_side).href().clone(),
-                        old: status.into(),
                     },
+                    status_write: StatusWrite::Update { old: status.into() },
                     mapping_uid,
                     on_complete,
                 })
@@ -323,25 +325,29 @@ impl TwoWaySync {
                 }))
             }
             (SideState::Changed { state, data }, SideState::Unchanged { .. }) => {
+                let target = old.b.clone();
                 Some(ItemOp::Write(WriteItem {
                     source: ItemSource {
                         state,
                         data: Some(data),
                     },
                     target_side: Side::B,
-                    mode: WriteMode::UpdateExisting { old },
+                    storage_write: StorageWrite::Update { target },
+                    status_write: StatusWrite::Update { old },
                     mapping_uid,
                     on_complete,
                 }))
             }
             (SideState::Unchanged { .. }, SideState::Changed { state, data }) => {
+                let target = old.a.clone();
                 Some(ItemOp::Write(WriteItem {
                     source: ItemSource {
                         state,
                         data: Some(data),
                     },
                     target_side: Side::A,
-                    mode: WriteMode::UpdateExisting { old },
+                    storage_write: StorageWrite::Update { target },
+                    status_write: StatusWrite::Update { old },
                     mapping_uid,
                     on_complete,
                 }))

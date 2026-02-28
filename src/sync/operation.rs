@@ -147,31 +147,22 @@ impl MappingUidSource {
     }
 }
 
-/// Specifies how a write operation should interact with storage and status database.
+/// Storage operation to perform on the target side.
 #[derive(Debug, Clone)]
-pub enum WriteMode {
-    /// Create new item in collection, insert into status database.
-    CreateNew { collection: Href },
+pub enum StorageWrite {
+    /// Create a new item in the given collection.
+    Create { collection: Href },
+    /// Update an existing item at the given href/etag.
+    Update { target: ItemVersion },
+}
 
-    /// Create new item in collection, update existing status entry.
-    CreateRefresh {
-        collection: Href,
-        old: StatusVersions,
-    },
-
-    /// Update existing item, insert into status database.
-    /// Used for first sync, [`OneWaySync`](super::one_way::OneWaySync) or conflict resolution.
-    UpdateNew { target: ItemVersion },
-
-    /// Update existing item, update existing status entry.
-    UpdateExisting { old: StatusVersions },
-
-    /// Update existing item which does not match the status entry.
-    /// Use for conflict resolution or [`OneWaySync`](super::one_way::OneWaySync) sync.
-    UpdateForce {
-        target: ItemVersion,
-        old: StatusVersions,
-    },
+/// Status database operation to perform after the storage write.
+#[derive(Debug, Clone)]
+pub enum StatusWrite {
+    /// Insert a new entry into the status database.
+    Insert,
+    /// Update an existing status entry.
+    Update { old: StatusVersions },
 }
 
 /// Write item to the target side from the source on the opposite side.
@@ -181,7 +172,8 @@ pub struct WriteItem {
     pub source: ItemSource,
     /// Which side to write to.
     pub target_side: Side,
-    pub mode: WriteMode,
+    pub storage_write: StorageWrite,
+    pub status_write: StatusWrite,
     pub mapping_uid: MappingUidSource,
     /// Optional handle to signal collection deletion barrier when this operation completes.
     pub on_complete: Option<DeletionCompletionHandle>,
@@ -357,15 +349,9 @@ impl std::fmt::Display for ItemOp {
         match self {
             ItemOp::Write(inner) => {
                 let side = inner.target_side;
-                match &inner.mode {
-                    WriteMode::CreateNew { .. } | WriteMode::CreateRefresh { .. } => {
-                        write!(f, "write to {side} (create new)")
-                    }
-                    WriteMode::UpdateNew { .. }
-                    | WriteMode::UpdateExisting { .. }
-                    | WriteMode::UpdateForce { .. } => {
-                        write!(f, "write to {side} (update existing)")
-                    }
+                match &inner.storage_write {
+                    StorageWrite::Create { .. } => write!(f, "write to {side} (create new)"),
+                    StorageWrite::Update { .. } => write!(f, "write to {side} (update existing)"),
                 }
             }
             ItemOp::Delete(inner) => {

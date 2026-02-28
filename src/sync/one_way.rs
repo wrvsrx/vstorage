@@ -12,8 +12,8 @@ use super::{
         ResolvedMapping, SideState, StatusAction,
     },
     operation::{
-        DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, WriteItem,
-        WriteMode,
+        DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, StatusWrite,
+        StorageWrite, WriteItem,
     },
     ordering::{DeletionBarrier, DeletionCompletionHandle},
     status::{MappingUid, Side},
@@ -122,9 +122,10 @@ impl OneWaySync {
             NewItem::OnlyA { a } => ItemOp::Write(WriteItem {
                 source: ItemSource::from(a),
                 target_side: Side::B,
-                mode: WriteMode::CreateNew {
+                storage_write: StorageWrite::Create {
                     collection: mapping.b().href().clone(),
                 },
+                status_write: StatusWrite::Insert,
                 mapping_uid: mapping_uid_source,
                 on_complete,
             }),
@@ -153,9 +154,10 @@ impl OneWaySync {
                     ItemOp::Write(WriteItem {
                         source: ItemSource::from(a),
                         target_side: Side::B,
-                        mode: WriteMode::UpdateNew {
+                        storage_write: StorageWrite::Update {
                             target: b.state.version,
                         },
+                        status_write: StatusWrite::Insert,
                         mapping_uid: mapping_uid_source,
                         on_complete,
                     })
@@ -189,10 +191,10 @@ impl OneWaySync {
                 Some(ItemOp::Write(WriteItem {
                     source: ItemSource { state, data },
                     target_side: Side::B,
-                    mode: WriteMode::CreateRefresh {
+                    storage_write: StorageWrite::Create {
                         collection: mapping.b().href().clone(),
-                        old: status.into(),
                     },
+                    status_write: StatusWrite::Update { old: status.into() },
                     mapping_uid,
                     on_complete,
                 }))
@@ -211,10 +213,13 @@ impl OneWaySync {
                     if ver_b == status.b {
                         None
                     } else {
+                        let old: StatusVersions = status.into();
+                        let target = old.b.clone();
                         Some(ItemOp::Write(WriteItem {
                             source: ItemSource { state, data: None },
                             target_side: Side::B,
-                            mode: WriteMode::UpdateExisting { old: status.into() },
+                            storage_write: StorageWrite::Update { target },
+                            status_write: StatusWrite::Update { old },
                             mapping_uid,
                             on_complete,
                         }))
@@ -226,10 +231,8 @@ impl OneWaySync {
                     Some(ItemOp::Write(WriteItem {
                         source: ItemSource { state, data: None },
                         target_side: Side::B,
-                        mode: WriteMode::UpdateForce {
-                            target: b.version,
-                            old: status.into(),
-                        },
+                        storage_write: StorageWrite::Update { target: b.version },
+                        status_write: StatusWrite::Update { old: status.into() },
                         mapping_uid,
                         on_complete,
                     }))
@@ -253,13 +256,16 @@ impl OneWaySync {
                 })),
 
                 (SideState::Changed { state, data }, SideState::Unchanged { .. }) => {
+                    let old: StatusVersions = status.into();
+                    let target = old.b.clone();
                     Some(ItemOp::Write(WriteItem {
                         source: ItemSource {
                             state,
                             data: Some(data),
                         },
                         target_side: Side::B,
-                        mode: WriteMode::UpdateExisting { old: status.into() },
+                        storage_write: StorageWrite::Update { target },
+                        status_write: StatusWrite::Update { old },
                         mapping_uid,
                         on_complete,
                     }))
@@ -272,10 +278,8 @@ impl OneWaySync {
                             data: Some(data),
                         },
                         target_side: Side::B,
-                        mode: WriteMode::UpdateForce {
-                            target: b.version,
-                            old: status.into(),
-                        },
+                        storage_write: StorageWrite::Update { target: b.version },
+                        status_write: StatusWrite::Update { old: status.into() },
                         mapping_uid,
                         on_complete,
                     }))

@@ -11,7 +11,10 @@ use crate::{
     property::Property,
     sync::{
         analysis::{ItemWithData, ResolvedMapping},
-        operation::{ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, WriteItem, WriteMode},
+        operation::{
+            ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusWrite, StorageWrite,
+            WriteItem,
+        },
         status::{MappingUid, Side, StatusVersions},
     },
 };
@@ -62,16 +65,25 @@ impl ConflictResolver for KeepSideResolver {
             Side::A => (conflict.a, conflict.b.state.version, Side::B),
             Side::B => (conflict.b, conflict.a.state.version, Side::A),
         };
-        let mode = match conflict.old {
-            Some(old) => WriteMode::UpdateExisting { old },
-            None => WriteMode::UpdateNew {
-                target: target_version,
-            },
+        let (storage_write, status_write) = match conflict.old {
+            Some(old) => (
+                StorageWrite::Update {
+                    target: old.for_side(target_side).clone(),
+                },
+                StatusWrite::Update { old },
+            ),
+            None => (
+                StorageWrite::Update {
+                    target: target_version,
+                },
+                StatusWrite::Insert,
+            ),
         };
         ItemOp::Write(WriteItem {
             source: source.into(),
             target_side,
-            mode,
+            storage_write,
+            status_write,
             mapping_uid: MappingUidSource::Immediate(mapping_uid),
             on_complete: None,
         })
