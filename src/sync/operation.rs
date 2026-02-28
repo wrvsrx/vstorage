@@ -248,7 +248,7 @@ pub enum ItemOp {
         mapping_uid: MappingUidSource,
         /// Signal collection deletion barrier when this operation completes.
         /// Only meaningful if some form of auto-resolution is in use.
-        deletion_completion: Option<DeletionCompletionHandle>,
+        on_complete: Option<DeletionCompletionHandle>,
     },
 }
 
@@ -296,7 +296,7 @@ pub struct PropertyOp {
     pub mapping: Arc<ResolvedMapping>,
     pub mapping_uid: MappingUidSource,
     /// Optional handle to signal collection deletion barrier when this operation completes.
-    pub deletion_completion: Option<DeletionCompletionHandle>,
+    pub on_complete: Option<DeletionCompletionHandle>,
     pub kind: PropertyOpKind,
 }
 

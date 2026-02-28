@@ -60,7 +60,7 @@ impl Mode for TwoWaySync {
         mapping_uid: MappingUid,
         on_complete: Option<&DeletionBarrier>,
     ) -> Option<PropertyOp> {
-        let deletion_completion = on_complete.map(DeletionBarrier::completion_handle);
+        let on_complete = on_complete.map(DeletionBarrier::completion_handle);
         let mapping = mapping.clone();
         let mapping_uid = MappingUidSource::Immediate(mapping_uid);
 
@@ -111,7 +111,7 @@ impl Mode for TwoWaySync {
                             property,
                             mapping,
                             mapping_uid,
-                            deletion_completion,
+                            on_complete,
                             kind: PropertyOpKind::UpdateStatus { value: value_a },
                         }),
                     };
@@ -149,7 +149,7 @@ impl Mode for TwoWaySync {
             property,
             mapping,
             mapping_uid,
-            deletion_completion,
+            on_complete,
             kind,
         })
     }
@@ -207,7 +207,7 @@ impl TwoWaySync {
                         },
                         mapping: mapping.clone(),
                         mapping_uid: mapping_uid_source,
-                        deletion_completion: on_complete,
+                        on_complete,
                     }
                 }
             }
@@ -386,7 +386,7 @@ impl TwoWaySync {
                         },
                         mapping: mapping.clone(),
                         mapping_uid,
-                        deletion_completion: on_complete,
+                        on_complete,
                     })
                 }
             }

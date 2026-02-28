@@ -291,17 +291,14 @@ impl Executor {
     ) -> Result<(), StatusError> {
         debug!("Executing item operation for UID: {:?}", op.uid());
 
-        let _deletion_completion = match &mut op {
+        let _on_complete = match &mut op {
             ItemOp::StatusOnly(data) => data.on_complete.take(),
             ItemOp::Write(data) => data.on_complete.take(),
             ItemOp::Delete(data) => data.on_complete.take(),
-            ItemOp::Conflict {
-                deletion_completion,
-                ..
-            } => deletion_completion.take(),
+            ItemOp::Conflict { on_complete, .. } => on_complete.take(),
         };
 
-        // Note: _deletion_completion will be automatically dropped at the end of this function,
+        // Note: _on_complete will be automatically dropped at the end of this function,
         // signalling completion even on error.
         match op {
             ItemOp::StatusOnly(data) => self.execute_status_action(data, status).await,
@@ -314,14 +311,14 @@ impl Executor {
                 info,
                 mapping,
                 mapping_uid,
-                deletion_completion,
+                on_complete,
             } => {
                 (self.on_error)(SyncError::new(
                     Operation::Item(ItemOp::Conflict {
                         info,
                         mapping,
                         mapping_uid,
-                        deletion_completion,
+                        on_complete,
                     }),
                     ExecutionError::Conflict,
                 ));
@@ -343,7 +340,7 @@ impl Executor {
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
         // Automatically dropped at the end of this function, signalling completion even on error.
-        let _deletion_completion = op.deletion_completion.take();
+        let _on_complete = op.on_complete.take();
 
         let href_a = op.mapping.a().href();
         let href_b = op.mapping.b().href();

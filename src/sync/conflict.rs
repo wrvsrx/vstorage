@@ -86,7 +86,7 @@ impl ConflictResolver for KeepAResolver {
             property,
             mapping,
             mapping_uid: MappingUidSource::Immediate(mapping_uid),
-            deletion_completion: None,
+            on_complete: None,
             kind: PropertyOpKind::Write {
                 value: value_a,
                 side: Side::B,
@@ -131,7 +131,7 @@ impl ConflictResolver for KeepBResolver {
             property,
             mapping,
             mapping_uid: MappingUidSource::Immediate(mapping_uid),
-            deletion_completion: None,
+            on_complete: None,
             kind: PropertyOpKind::Write {
                 value: value_b,
                 side: Side::A,
