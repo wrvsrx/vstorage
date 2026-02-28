@@ -399,7 +399,7 @@ where
 
     /// # Errors
     ///
-    /// Returns [`ErrorKind::PreconditionFailed`] if a home set was not found in the carddav
+    /// Returns [`ErrorKind::PreconditionFailed`] if a home set was not found in the caldav
     /// server.
     fn href_for_collection_id(&self, id: &CollectionId) -> Result<Href> {
         if let Some(home_set) = &self.calendar_home_set.first() {

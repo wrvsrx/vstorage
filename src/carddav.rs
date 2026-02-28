@@ -313,7 +313,7 @@ where
         let mut href = name_for_creation(collection_href, item, opts);
         if !Path::new(&href)
             .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("ics"))
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("vcf"))
         {
             href.push_str(".vcf");
         }
@@ -409,7 +409,7 @@ where
         } else {
             Err(Error::new(
                 ErrorKind::PreconditionFailed,
-                "address book home set not found in caldav server",
+                "address book home set not found in carddav server",
             ))
         }
     }
