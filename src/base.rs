@@ -513,7 +513,13 @@ pub struct FetchedProperty {
 
 #[cfg(test)]
 mod test {
-    use crate::base::Item;
+    use crate::base::{Item, Storage};
+
+    #[test]
+    fn test_storage_is_object_safe() {
+        #[allow(dead_code)]
+        fn dummy(_: Box<dyn Storage>) {}
+    }
 
     #[test]
     fn test_single_line_uid() {

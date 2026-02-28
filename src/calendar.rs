@@ -72,14 +72,3 @@ impl std::fmt::Display for CalendarProperty {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::base::Storage;
-
-    #[test]
-    fn test_storage_is_object_safe() {
-        #[allow(dead_code)]
-        fn dummy(_: Box<dyn Storage>) {}
-    }
-}
