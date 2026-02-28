@@ -150,6 +150,27 @@ impl SideState {
         }
     }
 
+    /// Convert to `ItemWithData`, returning `None` if unchanged (data not available).
+    #[must_use]
+    pub fn into_item_with_data(self) -> Option<ItemWithData> {
+        match self {
+            Self::Changed { state, data } => Some(ItemWithData { state, data }),
+            Self::Unchanged { .. } => None,
+        }
+    }
+
+    /// Convert to `ItemSource`, preserving data if available.
+    #[must_use]
+    pub fn into_item_source(self) -> ItemSource {
+        match self {
+            Self::Changed { state, data } => ItemSource {
+                state,
+                data: Some(data),
+            },
+            Self::Unchanged { state } => ItemSource { state, data: None },
+        }
+    }
+
     /// Convert to `ItemVersion` without copying.
     #[must_use]
     pub fn into_item_ver(self) -> ItemVersion {

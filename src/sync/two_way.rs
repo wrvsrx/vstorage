@@ -263,16 +263,15 @@ impl TwoWaySync {
         let absent_side = present_side.opposite();
 
         match present {
-            SideState::Changed { state, data } if state.hash != status.hash => {
+            a @ SideState::Changed { .. } if a.state().hash != status.hash => {
                 warn!(
                     "Item deleted in {} but changed in {}: {}.",
-                    absent_side, present_side, state.uid
+                    absent_side,
+                    present_side,
+                    a.state().uid
                 );
                 ItemOp::Write(WriteItem {
-                    source: ItemSource {
-                        state,
-                        data: Some(data),
-                    },
+                    source: a.into_item_source(),
                     target_side: absent_side,
                     storage_write: StorageWrite::Create {
                         collection: mapping.for_side(absent_side).href().clone(),
@@ -324,13 +323,10 @@ impl TwoWaySync {
                     on_complete,
                 }))
             }
-            (SideState::Changed { state, data }, SideState::Unchanged { .. }) => {
+            (a @ SideState::Changed { .. }, SideState::Unchanged { .. }) => {
                 let target = old.b.clone();
                 Some(ItemOp::Write(WriteItem {
-                    source: ItemSource {
-                        state,
-                        data: Some(data),
-                    },
+                    source: a.into_item_source(),
                     target_side: Side::B,
                     storage_write: StorageWrite::Update { target },
                     status_write: StatusWrite::Update { old },
@@ -338,13 +334,10 @@ impl TwoWaySync {
                     on_complete,
                 }))
             }
-            (SideState::Unchanged { .. }, SideState::Changed { state, data }) => {
+            (SideState::Unchanged { .. }, b @ SideState::Changed { .. }) => {
                 let target = old.a.clone();
                 Some(ItemOp::Write(WriteItem {
-                    source: ItemSource {
-                        state,
-                        data: Some(data),
-                    },
+                    source: b.into_item_source(),
                     target_side: Side::A,
                     storage_write: StorageWrite::Update { target },
                     status_write: StatusWrite::Update { old },

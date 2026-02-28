@@ -183,22 +183,16 @@ impl OneWaySync {
                 mapping_uid,
                 on_complete,
             })),
-            ExistingItemPresence::OnlyA { a } => {
-                let (state, data) = match a {
-                    SideState::Changed { state, data } => (state, Some(data)),
-                    SideState::Unchanged { state } => (state, None),
-                };
-                Some(ItemOp::Write(WriteItem {
-                    source: ItemSource { state, data },
-                    target_side: Side::B,
-                    storage_write: StorageWrite::Create {
-                        collection: mapping.b().href().clone(),
-                    },
-                    status_write: StatusWrite::Update { old: status.into() },
-                    mapping_uid,
-                    on_complete,
-                }))
-            }
+            ExistingItemPresence::OnlyA { a } => Some(ItemOp::Write(WriteItem {
+                source: a.into_item_source(),
+                target_side: Side::B,
+                storage_write: StorageWrite::Create {
+                    collection: mapping.b().href().clone(),
+                },
+                status_write: StatusWrite::Update { old: status.into() },
+                mapping_uid,
+                on_complete,
+            })),
             ExistingItemPresence::OnlyB { b } => Some(ItemOp::Delete(DeleteItem {
                 uid: b.state().uid.clone(),
                 target: b.into_item_ver(),
@@ -208,15 +202,14 @@ impl OneWaySync {
             })),
             ExistingItemPresence::OnBoth { a, b } => match (a, b) {
                 // A unchanged, B unchanged: no-op if B version matches status
-                (SideState::Unchanged { state }, SideState::Unchanged { state: b }) => {
-                    let ver_b = b.version;
-                    if ver_b == status.b {
+                (a @ SideState::Unchanged { .. }, SideState::Unchanged { state: b }) => {
+                    if b.version == status.b {
                         None
                     } else {
                         let old: StatusVersions = status.into();
                         let target = old.b.clone();
                         Some(ItemOp::Write(WriteItem {
-                            source: ItemSource { state, data: None },
+                            source: a.into_item_source(),
                             target_side: Side::B,
                             storage_write: StorageWrite::Update { target },
                             status_write: StatusWrite::Update { old },
@@ -224,18 +217,6 @@ impl OneWaySync {
                             on_complete,
                         }))
                     }
-                }
-
-                // A unchanged, B changed: overwrite B with A.
-                (SideState::Unchanged { state }, SideState::Changed { state: b, .. }) => {
-                    Some(ItemOp::Write(WriteItem {
-                        source: ItemSource { state, data: None },
-                        target_side: Side::B,
-                        storage_write: StorageWrite::Update { target: b.version },
-                        status_write: StatusWrite::Update { old: status.into() },
-                        mapping_uid,
-                        on_complete,
-                    }))
                 }
 
                 // A changed, same hash as B: status-only update
@@ -255,31 +236,27 @@ impl OneWaySync {
                     on_complete,
                 })),
 
-                (SideState::Changed { state, data }, SideState::Unchanged { .. }) => {
+                // B changed: overwrite B with A.
+                (
+                    a @ (SideState::Unchanged { .. } | SideState::Changed { .. }),
+                    SideState::Changed { state: b, .. },
+                ) => Some(ItemOp::Write(WriteItem {
+                    source: a.into_item_source(),
+                    target_side: Side::B,
+                    storage_write: StorageWrite::Update { target: b.version },
+                    status_write: StatusWrite::Update { old: status.into() },
+                    mapping_uid,
+                    on_complete,
+                })),
+
+                (a @ SideState::Changed { .. }, SideState::Unchanged { .. }) => {
                     let old: StatusVersions = status.into();
                     let target = old.b.clone();
                     Some(ItemOp::Write(WriteItem {
-                        source: ItemSource {
-                            state,
-                            data: Some(data),
-                        },
+                        source: a.into_item_source(),
                         target_side: Side::B,
                         storage_write: StorageWrite::Update { target },
                         status_write: StatusWrite::Update { old },
-                        mapping_uid,
-                        on_complete,
-                    }))
-                }
-
-                (SideState::Changed { state, data }, SideState::Changed { state: b, .. }) => {
-                    Some(ItemOp::Write(WriteItem {
-                        source: ItemSource {
-                            state,
-                            data: Some(data),
-                        },
-                        target_side: Side::B,
-                        storage_write: StorageWrite::Update { target: b.version },
-                        status_write: StatusWrite::Update { old: status.into() },
                         mapping_uid,
                         on_complete,
                     }))

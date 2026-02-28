@@ -10,7 +10,7 @@ use std::sync::Arc;
 use log::warn;
 
 use crate::sync::{
-    analysis::{ExistingItem, ItemAnalysis, ItemWithData, NewItem, ResolvedMapping, SideState},
+    analysis::{ExistingItem, ItemAnalysis, NewItem, ResolvedMapping, SideState},
     declare::{OnDelete, OnEmpty, StoragePair},
     mode::Mode,
     operation::{CollectionOp, MappingUidSource, Operation, PropertyOp},
@@ -346,14 +346,8 @@ impl CollectionGenerator {
 
             let analysis = match previous {
                 None => {
-                    let a = side_a.and_then(|s| match s {
-                        SideState::Changed { state, data } => Some(ItemWithData { state, data }),
-                        SideState::Unchanged { .. } => None,
-                    });
-                    let b = side_b.and_then(|s| match s {
-                        SideState::Changed { state, data } => Some(ItemWithData { state, data }),
-                        SideState::Unchanged { .. } => None,
-                    });
+                    let a = side_a.and_then(SideState::into_item_with_data);
+                    let b = side_b.and_then(SideState::into_item_with_data);
 
                     match (a, b) {
                         (None, None) => unreachable!("Item does not exist anywhere."), // FIXME
