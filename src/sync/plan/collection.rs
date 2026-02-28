@@ -303,186 +303,190 @@ fn determine_collection_operation(
     }
 }
 
-/// Generate the next operation from a collection's state.
-///
-/// Returns `Some(operation)` if there's a next operation for this collection,
-/// or `None` if the collection is exhausted.
-#[allow(clippy::too_many_lines)]
-pub(super) async fn generate_next_collection_operation(
-    state: &mut CollectionGenerator,
-    pair: &StoragePair,
-    status: Option<&StatusDatabase>,
-) -> Option<Result<Operation, PlanError>> {
-    loop {
-        match state.phase {
-            CollectionPhase::CollectionOp => {
-                let mapping_uid_source = state.mapping_uid_source.clone();
+impl CollectionGenerator {
+    /// Generate the next operation from a collection's state.
+    ///
+    /// Returns `Some(operation)` if there's a next operation for this collection,
+    /// or `None` if the collection is exhausted.
+    #[allow(clippy::too_many_lines)]
+    pub(super) async fn generate_next_operation(
+        &mut self,
+        pair: &StoragePair,
+        status: Option<&StatusDatabase>,
+    ) -> Option<Result<Operation, PlanError>> {
+        loop {
+            match self.phase {
+                CollectionPhase::CollectionOp => {
+                    let mapping_uid_source = self.mapping_uid_source.clone();
 
-                state.phase = CollectionPhase::ItemOps {
-                    all_uids: None,
-                    mapping_uid_source,
-                };
-
-                if let Some(op) = state.collection_op.take() {
-                    return Some(Ok(Operation::Collection(op)));
-                }
-                // No collection op, continue to items
-            }
-
-            CollectionPhase::ItemOps {
-                ref mut all_uids,
-                ref mapping_uid_source,
-            } => {
-                if all_uids.is_none() {
-                    // Initialize UID iterator on first call.
-                    let all_uids_set: HashSet<&str> = state
-                        .items_a
-                        .iter()
-                        .chain(state.items_b.iter())
-                        .map(|i| i.state().uid.as_str())
-                        .chain(state.status_uids.iter().map(String::as_str))
-                        .collect();
-
-                    *all_uids = Some(
-                        all_uids_set
-                            .into_iter()
-                            .map(ToOwned::to_owned)
-                            .collect::<Vec<_>>()
-                            .into_iter(),
-                    );
-                }
-
-                if let Some(uid) = all_uids.as_mut().and_then(std::iter::Iterator::next) {
-                    let side_a = state
-                        .items_a
-                        .iter()
-                        .position(|i| i.state().uid == uid)
-                        .map(|pos| state.items_a.swap_remove(pos));
-                    let side_b = state
-                        .items_b
-                        .iter()
-                        .position(|i| i.state().uid == uid)
-                        .map(|pos| state.items_b.swap_remove(pos));
-
-                    let previous = match (status, mapping_uid_source.immediate()) {
-                        (Some(s), Some(m)) => match s.get_item_hash_by_uid(m, &uid) {
-                            Ok(prev) => prev,
-                            Err(e) => return Some(Err(e.into())),
-                        },
-                        _ => None,
+                    self.phase = CollectionPhase::ItemOps {
+                        all_uids: None,
+                        mapping_uid_source,
                     };
 
-                    let analysis = match previous {
-                        None => {
-                            let a = side_a.and_then(|s| match s {
-                                SideState::Changed { state, data } => {
-                                    Some(ItemWithData { state, data })
-                                }
-                                SideState::Unchanged { .. } => None,
-                            });
-                            let b = side_b.and_then(|s| match s {
-                                SideState::Changed { state, data } => {
-                                    Some(ItemWithData { state, data })
-                                }
-                                SideState::Unchanged { .. } => None,
-                            });
+                    if let Some(op) = self.collection_op.take() {
+                        return Some(Ok(Operation::Collection(op)));
+                    }
+                    // No collection op, continue to items
+                }
 
-                            match (a, b) {
-                                (None, None) => unreachable!("Item does not exist anywhere."), // FIXME
-                                (Some(a), None) => ItemAnalysis::New(NewItem::OnlyA { a }),
-                                (None, Some(b)) => ItemAnalysis::New(NewItem::OnlyB { b }),
-                                (Some(a), Some(b)) => ItemAnalysis::New(NewItem::OnBoth { a, b }),
+                CollectionPhase::ItemOps {
+                    ref mut all_uids,
+                    ref mapping_uid_source,
+                } => {
+                    if all_uids.is_none() {
+                        // Initialize UID iterator on first call.
+                        let all_uids_set: HashSet<&str> = self
+                            .items_a
+                            .iter()
+                            .chain(self.items_b.iter())
+                            .map(|i| i.state().uid.as_str())
+                            .chain(self.status_uids.iter().map(String::as_str))
+                            .collect();
+
+                        *all_uids = Some(
+                            all_uids_set
+                                .into_iter()
+                                .map(ToOwned::to_owned)
+                                .collect::<Vec<_>>()
+                                .into_iter(),
+                        );
+                    }
+
+                    if let Some(uid) = all_uids.as_mut().and_then(std::iter::Iterator::next) {
+                        let side_a = self
+                            .items_a
+                            .iter()
+                            .position(|i| i.state().uid == uid)
+                            .map(|pos| self.items_a.swap_remove(pos));
+                        let side_b = self
+                            .items_b
+                            .iter()
+                            .position(|i| i.state().uid == uid)
+                            .map(|pos| self.items_b.swap_remove(pos));
+
+                        let previous = match (status, mapping_uid_source.immediate()) {
+                            (Some(s), Some(m)) => match s.get_item_hash_by_uid(m, &uid) {
+                                Ok(prev) => prev,
+                                Err(e) => return Some(Err(e.into())),
+                            },
+                            _ => None,
+                        };
+
+                        let analysis = match previous {
+                            None => {
+                                let a = side_a.and_then(|s| match s {
+                                    SideState::Changed { state, data } => {
+                                        Some(ItemWithData { state, data })
+                                    }
+                                    SideState::Unchanged { .. } => None,
+                                });
+                                let b = side_b.and_then(|s| match s {
+                                    SideState::Changed { state, data } => {
+                                        Some(ItemWithData { state, data })
+                                    }
+                                    SideState::Unchanged { .. } => None,
+                                });
+
+                                match (a, b) {
+                                    (None, None) => unreachable!("Item does not exist anywhere."), // FIXME
+                                    (Some(a), None) => ItemAnalysis::New(NewItem::OnlyA { a }),
+                                    (None, Some(b)) => ItemAnalysis::New(NewItem::OnlyB { b }),
+                                    (Some(a), Some(b)) => {
+                                        ItemAnalysis::New(NewItem::OnBoth { a, b })
+                                    }
+                                }
                             }
+                            Some(status) => {
+                                ItemAnalysis::Existing(ExistingItem::new(side_a, side_b, status))
+                            }
+                        };
+
+                        if let Some(item_op) = self.mode.decide_item_action(
+                            analysis,
+                            &self.mapping,
+                            mapping_uid_source.clone(),
+                            self.deletion_barrier.as_ref(),
+                        ) {
+                            return Some(Ok(Operation::Item(item_op)));
                         }
-                        Some(status) => {
-                            ItemAnalysis::Existing(ExistingItem::new(side_a, side_b, status))
+                        // No operation for this UID, continue to next
+                        continue;
+                    }
+
+                    // UID iterator exhausted; no more items.
+                    if self.skip_properties() {
+                        self.phase = CollectionPhase::CollectionDeletion;
+                    } else {
+                        self.phase = CollectionPhase::PropertyOps { properties: None };
+                    }
+                }
+
+                CollectionPhase::PropertyOps { ref mut properties } => {
+                    if properties.is_none() {
+                        // Load properties on first call.
+                        match load_and_create_property_operations(
+                            &self.mapping,
+                            self.mapping_uid_source.immediate(),
+                            pair,
+                            status,
+                            self.deletion_barrier.as_ref(),
+                            &*self.mode,
+                        )
+                        .await
+                        {
+                            Ok(props) => *properties = Some(props.into_iter()),
+                            Err(e) => return Some(Err(e)),
                         }
-                    };
-
-                    if let Some(item_op) = state.mode.decide_item_action(
-                        analysis,
-                        &state.mapping,
-                        mapping_uid_source.clone(),
-                        state.deletion_barrier.as_ref(),
-                    ) {
-                        return Some(Ok(Operation::Item(item_op)));
                     }
-                    // No operation for this UID, continue to next
-                    continue;
-                }
 
-                // UID iterator exhausted; no more items.
-                if state.skip_properties() {
-                    state.phase = CollectionPhase::CollectionDeletion;
-                } else {
-                    state.phase = CollectionPhase::PropertyOps { properties: None };
-                }
-            }
+                    if let Some(op) = properties.as_mut().and_then(std::vec::IntoIter::next) {
+                        return Some(Ok(Operation::Property(op)));
+                    }
 
-            CollectionPhase::PropertyOps { ref mut properties } => {
-                if properties.is_none() {
-                    // Load properties on first call.
-                    match load_and_create_property_operations(
-                        &state.mapping,
-                        state.mapping_uid_source.immediate(),
-                        pair,
-                        status,
-                        state.deletion_barrier.as_ref(),
-                        &*state.mode,
-                    )
-                    .await
-                    {
-                        Ok(props) => *properties = Some(props.into_iter()),
-                        Err(e) => return Some(Err(e)),
+                    // No more properties.
+                    if self.new_sync_token_a.is_some() || self.new_sync_token_b.is_some() {
+                        self.phase = CollectionPhase::SyncTokenOps;
+                    } else {
+                        self.phase = CollectionPhase::CollectionDeletion;
                     }
                 }
 
-                if let Some(op) = properties.as_mut().and_then(std::vec::IntoIter::next) {
-                    return Some(Ok(Operation::Property(op)));
-                }
+                CollectionPhase::SyncTokenOps => {
+                    if let Some(barrier) = self.deletion_barrier.as_ref() {
+                        let wait_handle = barrier.wait_handle();
 
-                // No more properties.
-                if state.new_sync_token_a.is_some() || state.new_sync_token_b.is_some() {
-                    state.phase = CollectionPhase::SyncTokenOps;
-                } else {
-                    state.phase = CollectionPhase::CollectionDeletion;
-                }
-            }
-
-            CollectionPhase::SyncTokenOps => {
-                if let Some(barrier) = state.deletion_barrier.as_ref() {
-                    let wait_handle = barrier.wait_handle();
-
-                    if let Some(token) = state.new_sync_token_a.take() {
-                        return Some(Ok(Operation::Collection(CollectionOp::StoreSyncToken {
-                            mapping_uid: state.mapping_uid_source.clone(),
-                            side: Side::A,
-                            token,
-                            wait_for_items: wait_handle,
-                        })));
+                        if let Some(token) = self.new_sync_token_a.take() {
+                            return Some(Ok(Operation::Collection(CollectionOp::StoreSyncToken {
+                                mapping_uid: self.mapping_uid_source.clone(),
+                                side: Side::A,
+                                token,
+                                wait_for_items: wait_handle,
+                            })));
+                        }
+                        if let Some(token) = self.new_sync_token_b.take() {
+                            return Some(Ok(Operation::Collection(CollectionOp::StoreSyncToken {
+                                mapping_uid: self.mapping_uid_source.clone(),
+                                side: Side::B,
+                                token,
+                                wait_for_items: wait_handle,
+                            })));
+                        }
                     }
-                    if let Some(token) = state.new_sync_token_b.take() {
-                        return Some(Ok(Operation::Collection(CollectionOp::StoreSyncToken {
-                            mapping_uid: state.mapping_uid_source.clone(),
-                            side: Side::B,
-                            token,
-                            wait_for_items: wait_handle,
-                        })));
+                    self.phase = CollectionPhase::CollectionDeletion;
+                }
+
+                CollectionPhase::CollectionDeletion => {
+                    self.phase = CollectionPhase::Done;
+
+                    if let Some(op) = self.collection_deletion.take() {
+                        return Some(Ok(Operation::Collection(op)));
                     }
                 }
-                state.phase = CollectionPhase::CollectionDeletion;
-            }
 
-            CollectionPhase::CollectionDeletion => {
-                state.phase = CollectionPhase::Done;
-
-                if let Some(op) = state.collection_deletion.take() {
-                    return Some(Ok(Operation::Collection(op)));
+                CollectionPhase::Done => {
+                    return None;
                 }
-            }
-
-            CollectionPhase::Done => {
-                return None;
             }
         }
     }

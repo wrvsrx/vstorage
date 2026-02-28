@@ -16,10 +16,7 @@ use crate::sync::{
     status::{MappingUid, StatusDatabase},
 };
 
-use super::{
-    PlanError,
-    collection::{CollectionGenerator, generate_next_collection_operation},
-};
+use super::{PlanError, collection::CollectionGenerator};
 
 /// Internal state for the Plan stream implementation.
 pub(super) struct PlanStreamState {
@@ -40,12 +37,9 @@ impl PlanStreamState {
 
         loop {
             if let Some(ref mut collection) = self.current_collection {
-                if let Some(result) = generate_next_collection_operation(
-                    collection,
-                    &self.pair,
-                    self.status.as_deref(),
-                )
-                .await
+                if let Some(result) = collection
+                    .generate_next_operation(&self.pair, self.status.as_deref())
+                    .await
                 {
                     return Some((result, self));
                 }
