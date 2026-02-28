@@ -17,10 +17,10 @@ use tower::Service;
 use crate::{
     CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
     base::{
-        Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Property,
-        Storage,
+        Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Storage,
     },
     disco::{DiscoveredCollection, Discovery},
+    property::Property,
     simple_component::Component,
 };
 

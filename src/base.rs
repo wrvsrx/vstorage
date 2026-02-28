@@ -12,16 +12,14 @@
 use std::{str::FromStr, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use libdav::PropertyName;
 use sha2::{Digest as _, Sha256};
 use vparser::Parser;
 
 use crate::{
     CollectionId, ErrorKind, Etag, Href, ItemKind, Result,
-    addressbook::AddressBookProperty,
-    calendar::CalendarProperty,
     disco::Discovery,
     hash::hash_normalized,
+    property::Property,
     watch::{IntervalMonitor, StorageMonitor},
 };
 
@@ -277,58 +275,6 @@ pub struct CollectionChanges {
     pub changed: Vec<Href>,
     /// Items that were deleted since the previous state.
     pub deleted: Vec<Href>,
-}
-
-/// Property which can be read, written or unset for collections.
-///
-/// These were known as "metadata" in the original vdirsyncer implementation.
-///
-/// See also [`Storage::get_property`] and [`Storage::set_property`].
-#[derive(Clone, Copy, Debug, std::hash::Hash, PartialEq, Eq)]
-pub enum Property {
-    AddressBook(AddressBookProperty),
-    Calendar(CalendarProperty),
-}
-
-impl Property {
-    /// Return a friendly name for this property.
-    #[must_use]
-    pub fn name(&self) -> &str {
-        match self {
-            Property::AddressBook(p) => p.name(),
-            Property::Calendar(p) => p.name(),
-        }
-    }
-
-    /// Return all known properties of a given kind.
-    #[must_use]
-    pub fn known_properties(item_kind: ItemKind) -> &'static [Self]
-    where
-        Self: Sized,
-    {
-        match item_kind {
-            ItemKind::AddressBook => AddressBookProperty::known_properties(),
-            ItemKind::Calendar => CalendarProperty::known_properties(),
-        }
-    }
-
-    /// Returns the name of the corresponding DAV property.
-    #[must_use]
-    pub fn dav_propname(&self) -> &PropertyName<'_, '_> {
-        match self {
-            Property::AddressBook(p) => p.dav_propname(),
-            Property::Calendar(p) => p.dav_propname(),
-        }
-    }
-}
-
-impl std::fmt::Display for Property {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Property::AddressBook(p) => write!(f, "{p}"),
-            Property::Calendar(p) => write!(f, "{p}"),
-        }
-    }
 }
 
 /// Immutable item which may be stored in a [`Storage`].

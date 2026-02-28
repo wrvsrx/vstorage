@@ -11,7 +11,7 @@ use std::{
 
 use crate::{
     ErrorKind,
-    base::Property,
+    property::Property,
     sync::{
         analysis::{PropertyChange, ResolvedMapping},
         declare::StoragePair,
@@ -104,7 +104,7 @@ pub(crate) async fn load_and_create_property_operations(
 
     let operations: Vec<PropertyOp> = all_props
         .into_iter()
-        .filter_map(|property| {
+        .filter_map(|property: Property| {
             let from_a = values_a.remove(&property);
             let from_b = values_b.remove(&property);
             let from_status = previous_values.remove(property.name());

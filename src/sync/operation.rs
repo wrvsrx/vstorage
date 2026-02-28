@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use crate::{
     Href,
-    base::{ItemVersion, Property},
+    base::ItemVersion,
+    property::Property,
     sync::{
         analysis::{ItemSource, ResolvedMapping, StatusAction},
         conflict::ConflictInfo,

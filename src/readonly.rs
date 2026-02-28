@@ -16,10 +16,10 @@ use async_trait::async_trait;
 use crate::{
     CollectionId, ErrorKind, Etag, Href, ItemKind, Result,
     base::{
-        Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Property,
-        Storage,
+        Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Storage,
     },
     disco::Discovery,
+    property::Property,
     watch::StorageMonitor,
 };
 

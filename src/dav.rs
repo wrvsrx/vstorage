@@ -6,15 +6,39 @@
 
 use http::{StatusCode, Uri};
 use libdav::{
+    PropertyName,
     dav::{ListedResource, WebDavError},
+    names,
     sd::BootstrapError,
 };
 use log::warn;
 
 use crate::{
-    CollectionId, CollectionIdError, Error, ErrorKind, Result,
+    CollectionId, CollectionIdError, Error, ErrorKind, ItemKind, Result,
     base::{CreateItemOptions, Item, ItemVersion},
+    property::Property,
 };
+
+/// Returns the DAV property name for a given property and item kind.
+///
+/// # Errors
+///
+/// Returns [`ErrorKind::InvalidInput`] if the property is not valid for the given item kind.
+pub(crate) fn dav_propname(
+    property: Property,
+    item_kind: ItemKind,
+) -> Result<&'static PropertyName<'static, 'static>> {
+    match (property, item_kind) {
+        (Property::DisplayName, _) => Ok(&names::DISPLAY_NAME),
+        (Property::Description, ItemKind::Calendar) => Ok(&names::CALENDAR_DESCRIPTION),
+        (Property::Description, ItemKind::AddressBook) => Ok(&names::ADDRESSBOOK_DESCRIPTION),
+        (Property::Colour, ItemKind::Calendar) => Ok(&names::CALENDAR_COLOUR),
+        (Property::Order, ItemKind::Calendar) => Ok(&names::CALENDAR_ORDER),
+        (Property::Colour | Property::Order, ItemKind::AddressBook) => {
+            Err(ErrorKind::InvalidInput.error("property not valid for address books"))
+        }
+    }
+}
 
 /// Which segment of a collection's URL should be used for collection ids.
 #[derive(Clone, Copy, Debug, Default)]

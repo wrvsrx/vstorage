@@ -4,7 +4,7 @@
 
 //! Property analysis types.
 
-use crate::base::Property;
+use crate::property::Property;
 
 /// Represents a detected state difference for a property.
 #[derive(Debug, Clone)]

@@ -24,15 +24,14 @@ use tower::Service;
 use crate::{
     CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
     base::{
-        Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Property,
-        Storage,
+        Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Storage,
     },
-    calendar::CalendarProperty,
     dav::{
-        collection_href_for_item, collection_id_for_href, name_for_creation, parse_list_items,
-        path_for_collection_in_home_set,
+        self, collection_href_for_item, collection_id_for_href, name_for_creation,
+        parse_list_items, path_for_collection_in_home_set,
     },
     disco::{DiscoveredCollection, Discovery},
+    property::Property,
 };
 
 pub use crate::dav::CollectionIdSegment;
@@ -349,22 +348,19 @@ where
     }
 
     /// # Errors
-    ///
-    /// Only `DisplayName` and `Colour` are implemented.
     async fn set_property(&self, href: &str, prop: Property, value: &str) -> Result<()> {
+        let propname = dav::dav_propname(prop, self.item_kind())?;
         self.client
-            .request(SetProperty::new(href, prop.dav_propname(), Some(value)))
+            .request(SetProperty::new(href, propname, Some(value)))
             .await
             .map(|_| ())
             .map_err(Error::from)
     }
 
-    /// # Errors
-    ///
-    /// Only `DisplayName` and `Colour` are implemented.
     async fn unset_property(&self, href: &str, prop: Property) -> Result<()> {
+        let propname = dav::dav_propname(prop, self.item_kind())?;
         self.client
-            .request(SetProperty::new(href, prop.dav_propname(), None))
+            .request(SetProperty::new(href, propname, None))
             .await
             .map(|_| ())
             .map_err(Error::from)
@@ -378,11 +374,10 @@ where
     /// # Errors
     ///
     /// If the underlying HTTP connection fails or if the server returns invalid data.
-    ///
-    /// Only `DisplayName` and `Colour` are implemented.
     async fn get_property(&self, href: &str, prop: Property) -> Result<Option<String>> {
+        let propname = dav::dav_propname(prop, self.item_kind())?;
         self.client
-            .request(GetProperty::new(href, prop.dav_propname()))
+            .request(GetProperty::new(href, propname))
             .await
             .map(|r| r.value)
             .map_err(Error::from)
@@ -413,18 +408,19 @@ where
     }
 
     async fn list_properties(&self, collection_href: &str) -> Result<Vec<FetchedProperty>> {
-        let prop_names = CalendarProperty::known_properties()
+        let properties = Property::known_properties(self.item_kind());
+        let prop_names = properties
             .iter()
-            .map(|p| p.dav_propname())
-            .collect::<Vec<_>>();
+            .map(|p| dav::dav_propname(*p, self.item_kind()))
+            .collect::<Result<Vec<_>>>()?;
         let result = self
             .client
             .request(GetProperties::new(collection_href, &prop_names))
             .await?
             .values
             .into_iter()
-            .zip(CalendarProperty::known_properties())
-            .filter_map(|((_, v), p)| {
+            .zip(properties)
+            .filter_map(|((_, v), p): ((_, _), &Property)| {
                 v.map(|value| FetchedProperty {
                     property: *p,
                     value,
@@ -432,6 +428,6 @@ where
             })
             .collect::<Vec<_>>();
 
-        return Ok(result);
+        Ok(result)
     }
 }

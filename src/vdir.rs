@@ -34,8 +34,9 @@ use tokio::{
 use crate::{
     CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
     atomic::AtomicFile,
-    base::{Collection, CreateItemOptions, FetchedItem, Item, ItemVersion, Property, Storage},
+    base::{Collection, CreateItemOptions, FetchedItem, Item, ItemVersion, Storage},
     disco::{DiscoveredCollection, Discovery},
+    property::Property,
     watch::StorageMonitor,
 };
 
@@ -371,16 +372,14 @@ impl VdirStorage {
         })
     }
 
-    fn property_filename(&self, property: Property) -> Result<&str> {
-        match (property, &self.kind) {
-            (Property::AddressBook(p), ItemKind::AddressBook) => Ok(p.name()),
-            (Property::AddressBook(_), ItemKind::Calendar) => {
-                Err(ErrorKind::InvalidInput.error(InvalidPropertyForCalendar))
-            }
-            (Property::Calendar(_), ItemKind::AddressBook) => {
-                Err(ErrorKind::InvalidInput.error(InvalidPropertyForAddressBook))
-            }
-            (Property::Calendar(p), ItemKind::Calendar) => Ok(p.name()),
+    fn property_filename(&self, property: Property) -> Result<&'static str> {
+        if property.is_valid_for(self.kind) {
+            Ok(property.name())
+        } else {
+            Err(ErrorKind::InvalidInput.error(format!(
+                "property '{property}' is not valid for {:?}",
+                self.kind
+            )))
         }
     }
 }
@@ -405,14 +404,6 @@ fn valid_creation_filename(item: &Item, opts: CreateItemOptions) -> String {
         name
     }
 }
-
-#[derive(thiserror::Error, Debug)]
-#[error("Invalid property for address book vdir")]
-pub struct InvalidPropertyForAddressBook;
-
-#[derive(thiserror::Error, Debug)]
-#[error("Invalid property for calendar vdir")]
-pub struct InvalidPropertyForCalendar;
 
 /// Joins an href to the storage's path.
 ///
@@ -551,7 +542,7 @@ mod tests {
     use crate::{
         CollectionId, ErrorKind,
         base::{CreateItemOptions, Item, Storage},
-        calendar::CalendarProperty,
+        property::Property,
         vdir::{ItemKind, VdirStorage, build_collection_path, build_item_path},
         watch::Event,
     };
@@ -567,7 +558,7 @@ mod tests {
             .build(ItemKind::Calendar);
         let collection = storage.create_collection("test").await.unwrap();
         let displayname = storage
-            .get_property(collection.href(), CalendarProperty::DisplayName.into())
+            .get_property(collection.href(), Property::DisplayName)
             .await
             .unwrap();
 
@@ -650,12 +641,12 @@ mod tests {
         storage.create_collection(collection_name).await.unwrap();
 
         storage
-            .set_property(collection_name, CalendarProperty::Colour.into(), "#000000")
+            .set_property(collection_name, Property::Colour, "#000000")
             .await
             .unwrap();
 
         let colour = storage
-            .get_property(collection_name, CalendarProperty::Colour.into())
+            .get_property(collection_name, Property::Colour)
             .await
             .unwrap();
 
@@ -673,7 +664,7 @@ mod tests {
         storage.create_collection(collection_name).await.unwrap();
 
         let description = storage
-            .get_property(collection_name, CalendarProperty::Description.into())
+            .get_property(collection_name, Property::Description)
             .await
             .unwrap();
 
@@ -691,17 +682,13 @@ mod tests {
         storage.create_collection(collection_name).await.unwrap();
 
         storage
-            .set_property(
-                collection_name,
-                CalendarProperty::Description.into(),
-                "Just a test",
-            )
+            .set_property(collection_name, Property::Description, "Just a test")
             .await
             .unwrap();
 
         // Getting should return the same value.
         let description = storage
-            .get_property(collection_name, CalendarProperty::Description.into())
+            .get_property(collection_name, Property::Description)
             .await
             .unwrap();
         assert_eq!(description, Some("Just a test".into()));

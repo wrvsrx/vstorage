@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::{
     Href,
-    base::Property,
+    property::Property,
     sync::{
         analysis::{ItemWithData, ResolvedMapping},
         operation::{ItemOp, MappingUidSource, PropertyOp, WriteInA, WriteInB, WriteMode},

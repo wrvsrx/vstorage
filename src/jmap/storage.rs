@@ -24,12 +24,11 @@ use tower::Service;
 use crate::{
     CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
     base::{
-        Collection, CollectionChanges, CreateItemOptions, FetchedItem, Item, ItemVersion, Property,
-        Storage,
+        Collection, CollectionChanges, CreateItemOptions, FetchedItem, Item, ItemVersion, Storage,
     },
-    calendar::CalendarProperty,
     disco::{DiscoveredCollection, Discovery},
     jmap::cache::{StateCache, StateChanges},
+    property::Property,
 };
 
 /// Builder for [`JmapStorage`].
@@ -624,58 +623,27 @@ where
     }
 
     async fn get_property(&self, href: &str, property: Property) -> Result<Option<String>> {
-        let (client, _cache) = &*self.inner.lock().await;
-
-        match property {
-            Property::Calendar(CalendarProperty::DisplayName) => {
-                let calendars = client
-                    .get_collections::<Calendar>()
-                    .await
-                    .map_err(|err| Error::new(ErrorKind::Io, err))?;
-
-                Ok(calendars
-                    .into_iter()
-                    .find(|cal| cal.id == href)
-                    .map(|cal| cal.name))
-            }
-            Property::Calendar(CalendarProperty::Description) => {
-                let calendars = client
-                    .get_collections::<Calendar>()
-                    .await
-                    .map_err(|err| Error::new(ErrorKind::Io, err))?;
-
-                Ok(calendars
-                    .into_iter()
-                    .find(|cal| cal.id == href)
-                    .and_then(|cal| cal.description))
-            }
-            Property::Calendar(CalendarProperty::Colour) => {
-                let calendars = client
-                    .get_collections::<Calendar>()
-                    .await
-                    .map_err(|err| Error::new(ErrorKind::Io, err))?;
-
-                Ok(calendars
-                    .into_iter()
-                    .find(|cal| cal.id == href)
-                    .and_then(|cal| cal.color))
-            }
-            Property::Calendar(CalendarProperty::Order) => {
-                let calendars = client
-                    .get_collections::<Calendar>()
-                    .await
-                    .map_err(|err| Error::new(ErrorKind::Io, err))?;
-
-                Ok(calendars
-                    .into_iter()
-                    .find(|cal| cal.id == href)
-                    .map(|cal| cal.sort_order.to_string()))
-            }
-            Property::AddressBook(_) => Err(Error::new(
+        if !property.is_valid_for(self.item_kind) {
+            return Err(Error::new(
                 ErrorKind::InvalidInput,
-                "AddressBook properties not supported by Calendar storage",
-            )),
+                format!("property '{property}' not valid for {:?}", self.item_kind),
+            ));
         }
+
+        let (client, _cache) = &*self.inner.lock().await;
+        let calendars = client
+            .get_collections::<Calendar>()
+            .await
+            .map_err(|err| Error::new(ErrorKind::Io, err))?;
+
+        let cal = calendars.into_iter().find(|cal| cal.id == href);
+
+        Ok(match property {
+            Property::DisplayName => cal.map(|cal| cal.name),
+            Property::Description => cal.and_then(|cal| cal.description),
+            Property::Colour => cal.and_then(|cal| cal.color),
+            Property::Order => cal.map(|cal| cal.sort_order.to_string()),
+        })
     }
 
     async fn set_property(&self, _href: &str, _property: Property, _value: &str) -> Result<()> {

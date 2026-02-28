@@ -111,17 +111,16 @@ pub use libdav;
 #[cfg(feature = "jmap")]
 pub use libjmap;
 
-pub mod addressbook;
 mod atomic;
 pub mod base;
 pub mod caldav;
-pub mod calendar;
 pub mod carddav;
 mod dav;
 pub mod disco;
 pub mod hash;
 #[cfg(feature = "jmap")]
 pub mod jmap;
+pub mod property;
 pub mod readonly;
 mod simple_component;
 pub mod sync;
