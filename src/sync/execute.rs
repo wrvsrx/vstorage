@@ -342,9 +342,24 @@ impl Executor {
         // Automatically dropped at the end of this function, signalling completion even on error.
         let _on_complete = op.on_complete.take();
 
+        if matches!(op.kind, PropertyOpKind::Conflict { .. }) {
+            // TODO: should call on_error
+            error!("Conflict for property {}. Skipping.", op.property.name());
+            return Ok(());
+        }
+
         let href_a = op.mapping.a().href();
         let href_b = op.mapping.b().href();
 
+        let mapping_uid = match op.mapping_uid.clone().resolve().await {
+            Ok(uid) => uid,
+            Err(err) => {
+                (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
+                return Ok(());
+            }
+        };
+
+        // Storage operation (Write or Delete).
         match &op.kind {
             PropertyOpKind::Write { value, side } => {
                 let (storage, href) = match side {
@@ -355,14 +370,6 @@ impl Executor {
                     (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
                     return Ok(());
                 }
-                let mapping_uid = match op.mapping_uid.clone().resolve().await {
-                    Ok(uid) => uid,
-                    Err(err) => {
-                        (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
-                        return Ok(());
-                    }
-                };
-                status.set_property(mapping_uid, href_a, href_b, op.property.name(), value)
             }
             PropertyOpKind::Delete { side } => {
                 let (storage, href) = match side {
@@ -373,40 +380,19 @@ impl Executor {
                     (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
                     return Ok(());
                 }
-                let mapping_uid = match op.mapping_uid.clone().resolve().await {
-                    Ok(uid) => uid,
-                    Err(err) => {
-                        (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
-                        return Ok(());
-                    }
-                };
-                status.delete_property(mapping_uid, href_a, href_b, op.property.name())
             }
-            PropertyOpKind::ClearStatus => {
-                let mapping_uid = match op.mapping_uid.clone().resolve().await {
-                    Ok(uid) => uid,
-                    Err(err) => {
-                        (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
-                        return Ok(());
-                    }
-                };
-                status.delete_property(mapping_uid, href_a, href_b, op.property.name())
-            }
-            PropertyOpKind::UpdateStatus { value } => {
-                let mapping_uid = match op.mapping_uid.clone().resolve().await {
-                    Ok(uid) => uid,
-                    Err(err) => {
-                        (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
-                        return Ok(());
-                    }
-                };
+            _ => {}
+        }
+
+        // Status operation.
+        match &op.kind {
+            PropertyOpKind::Write { value, .. } | PropertyOpKind::UpdateStatus { value } => {
                 status.set_property(mapping_uid, href_a, href_b, op.property.name(), value)
             }
-            PropertyOpKind::Conflict { .. } => {
-                // TODO: should call on_error
-                error!("Conflict for property {}. Skipping.", op.property.name());
-                Ok(())
+            PropertyOpKind::Delete { .. } | PropertyOpKind::ClearStatus => {
+                status.delete_property(mapping_uid, href_a, href_b, op.property.name())
             }
+            PropertyOpKind::Conflict { .. } => unreachable!(),
         }
     }
 
