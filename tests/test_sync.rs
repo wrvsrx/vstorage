@@ -12,7 +12,7 @@ use vstorage::ItemKind;
 use vstorage::base::{CreateItemOptions, Storage};
 use vstorage::sync::plan::Plan;
 use vstorage::sync::{
-    conflict::{KeepAResolver, resolve_conflicts},
+    conflict::{KeepSideResolver, resolve_conflicts},
     declare::{OnDelete, OnEmpty, StoragePair, SyncedCollection},
     execute::Executor,
     operation::{ItemOp, Operation},
@@ -719,7 +719,7 @@ async fn conflict_resolution_first_sync() {
 
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
-    let resolved = resolve_conflicts(operations, KeepAResolver);
+    let resolved = resolve_conflicts(operations, KeepSideResolver(Side::A));
 
     // Execute the sync
     Executor::new(drop)

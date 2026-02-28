@@ -50,24 +50,27 @@ pub trait ConflictResolver: Send + Sync {
     ) -> PropertyOp;
 }
 
-/// Conflict resolver that always keeps side A.
+/// Conflict resolver that always keeps the specified side.
 ///
-/// Treat side A as the authoritative source and update side B to match it.
+/// Treats the given side as the authoritative source and updates the other side to match it.
 #[derive(Debug, Clone, Copy)]
-pub struct KeepAResolver;
+pub struct KeepSideResolver(pub Side);
 
-impl ConflictResolver for KeepAResolver {
+impl ConflictResolver for KeepSideResolver {
     fn resolve_item(&self, conflict: ConflictInfo, mapping_uid: MappingUid) -> ItemOp {
-        let ConflictInfo { a, b, old, .. } = conflict;
-        let mode = match old {
+        let (source, target_version, target_side) = match self.0 {
+            Side::A => (conflict.a, conflict.b.state.version, Side::B),
+            Side::B => (conflict.b, conflict.a.state.version, Side::A),
+        };
+        let mode = match conflict.old {
             Some(old) => WriteMode::UpdateExisting { old },
             None => WriteMode::UpdateNew {
-                target: b.state.version,
+                target: target_version,
             },
         };
         ItemOp::Write(WriteItem {
-            source: a.into(),
-            target_side: Side::B,
+            source: source.into(),
+            target_side,
             mode,
             mapping_uid: MappingUidSource::Immediate(mapping_uid),
             on_complete: None,
@@ -78,64 +81,20 @@ impl ConflictResolver for KeepAResolver {
         &self,
         property: Property,
         value_a: String,
-        _value_b: String,
-        mapping: Arc<ResolvedMapping>,
-        mapping_uid: MappingUid,
-    ) -> PropertyOp {
-        PropertyOp {
-            property,
-            mapping,
-            mapping_uid: MappingUidSource::Immediate(mapping_uid),
-            on_complete: None,
-            kind: PropertyOpKind::Write {
-                value: value_a,
-                side: Side::B,
-            },
-        }
-    }
-}
-
-/// Conflict resolver that always keeps side B.
-///
-/// Treat side B as the authoritative source and update side A to match it.
-#[derive(Debug, Clone, Copy)]
-pub struct KeepBResolver;
-
-impl ConflictResolver for KeepBResolver {
-    fn resolve_item(&self, conflict: ConflictInfo, mapping_uid: MappingUid) -> ItemOp {
-        let ConflictInfo { a, b, old, .. } = conflict;
-        let mode = match old {
-            Some(old) => WriteMode::UpdateExisting { old },
-            None => WriteMode::UpdateNew {
-                target: a.state.version,
-            },
-        };
-        ItemOp::Write(WriteItem {
-            source: b.into(),
-            target_side: Side::A,
-            mode,
-            mapping_uid: MappingUidSource::Immediate(mapping_uid),
-            on_complete: None,
-        })
-    }
-
-    fn resolve_property(
-        &self,
-        property: Property,
-        _value_a: String,
         value_b: String,
         mapping: Arc<ResolvedMapping>,
         mapping_uid: MappingUid,
     ) -> PropertyOp {
+        let (value, side) = match self.0 {
+            Side::A => (value_a, Side::B),
+            Side::B => (value_b, Side::A),
+        };
         PropertyOp {
             property,
             mapping,
             mapping_uid: MappingUidSource::Immediate(mapping_uid),
             on_complete: None,
-            kind: PropertyOpKind::Write {
-                value: value_b,
-                side: Side::A,
-            },
+            kind: PropertyOpKind::Write { value, side },
         }
     }
 }
