@@ -373,14 +373,14 @@ impl VdirStorage {
 
     fn property_filename(&self, property: Property) -> Result<&str> {
         match (property, &self.kind) {
-            (Property::AddressBook(p), ItemKind::AddressBook) => Ok(p.filename()),
+            (Property::AddressBook(p), ItemKind::AddressBook) => Ok(p.name()),
             (Property::AddressBook(_), ItemKind::Calendar) => {
                 Err(ErrorKind::InvalidInput.error(InvalidPropertyForCalendar))
             }
             (Property::Calendar(_), ItemKind::AddressBook) => {
                 Err(ErrorKind::InvalidInput.error(InvalidPropertyForAddressBook))
             }
-            (Property::Calendar(p), ItemKind::Calendar) => Ok(p.filename()),
+            (Property::Calendar(p), ItemKind::Calendar) => Ok(p.name()),
         }
     }
 }

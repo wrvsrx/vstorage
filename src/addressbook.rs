@@ -28,7 +28,7 @@ impl AddressBookProperty {
     }
 
     #[must_use]
-    pub fn name(&self) -> &str {
+    pub fn name(&self) -> &'static str {
         match self {
             AddressBookProperty::DisplayName => "displayname",
             AddressBookProperty::Description => "description",
@@ -41,14 +41,6 @@ impl AddressBookProperty {
             Property::AddressBook(AddressBookProperty::DisplayName),
             Property::AddressBook(AddressBookProperty::Description),
         ]
-    }
-
-    #[must_use]
-    pub fn filename(&self) -> &'static str {
-        match self {
-            AddressBookProperty::DisplayName => "displayname",
-            AddressBookProperty::Description => "description",
-        }
     }
 }
 

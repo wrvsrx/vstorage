@@ -36,7 +36,7 @@ impl CalendarProperty {
     }
 
     #[must_use]
-    pub fn name(&self) -> &str {
+    pub fn name(&self) -> &'static str {
         match self {
             CalendarProperty::DisplayName => "displayname",
             CalendarProperty::Colour => "color",
@@ -53,16 +53,6 @@ impl CalendarProperty {
             Property::Calendar(CalendarProperty::Description),
             Property::Calendar(CalendarProperty::Order),
         ]
-    }
-
-    #[must_use]
-    pub fn filename(&self) -> &'static str {
-        match self {
-            CalendarProperty::DisplayName => "displayname",
-            CalendarProperty::Colour => "color",
-            CalendarProperty::Description => "description",
-            CalendarProperty::Order => "order",
-        }
     }
 }
 
