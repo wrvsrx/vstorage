@@ -13,7 +13,7 @@ use std::{collections::HashMap, pin::pin, time::Duration};
 use tokio::time::Interval;
 
 use crate::{
-    Error, ErrorKind, Result,
+    ErrorKind, Result,
     watch::{Event, EventKind, SpecificEvent, StorageMonitor},
 };
 
@@ -66,14 +66,14 @@ impl VdirMonitor {
 }
 
 fn init_inotify(path: &Utf8Path) -> Result<Watcher> {
-    let inotify = Inotify::init().map_err(|err| Error::new(ErrorKind::Io, err))?;
+    let inotify = Inotify::init().map_err(|err| ErrorKind::Io.error(err))?;
     let mut watched_collections = HashMap::new();
 
     // Watch the storage root for collection-level changes
     inotify
         .watches()
         .add(path, WatchMask::CREATE | WatchMask::DELETE)
-        .map_err(|err| Error::new(ErrorKind::Io, err))?;
+        .map_err(|err| ErrorKind::Io.error(err))?;
 
     // FIXME: blocking I/O.
 
@@ -124,7 +124,7 @@ fn init_inotify(path: &Utf8Path) -> Result<Watcher> {
     let buf = vec![0u8; 4096]; // XXX: Review the size of this buffer.
     let events = inotify
         .into_event_stream(buf)
-        .map_err(|err| Error::new(ErrorKind::Io, err))?;
+        .map_err(|err| ErrorKind::Io.error(err))?;
     Ok(Watcher {
         events,
         watched_collections,

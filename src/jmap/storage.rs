@@ -22,7 +22,7 @@ use tokio::sync::Mutex;
 use tower::Service;
 
 use crate::{
-    CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
+    CollectionId, ErrorKind, Etag, Href, ItemKind, Result,
     base::{
         Collection, CollectionChanges, CreateItemOptions, FetchedItem, Item, ItemVersion, Storage,
     },
@@ -109,40 +109,25 @@ fn href_for_item(collection_id: &str, object_id: &str) -> String {
 
 fn parse_item_href(href: &str) -> Result<(&str, &str)> {
     href.split_once('/')
-        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "Invalid href format"))
+        .ok_or_else(|| ErrorKind::InvalidInput.error("Invalid href format"))
 }
 
 fn jscalendar_to_icalendar(jscalendar: &Value) -> Result<Item> {
     let jscalendar_str = jscalendar.to_string();
-    let jscalendar = JSCalendar::parse(&jscalendar_str).map_err(|e| {
-        Error::new(
-            ErrorKind::InvalidData,
-            format!("Failed to parse JSCalendar: {e}"),
-        )
-    })?;
-    let icalendar = jscalendar.into_icalendar().ok_or_else(|| {
-        Error::new(
-            ErrorKind::InvalidData,
-            "Failed to convert JSCalendar to iCalendar",
-        )
-    })?;
+    let jscalendar = JSCalendar::parse(&jscalendar_str)
+        .map_err(|e| ErrorKind::InvalidData.error(format!("Failed to parse JSCalendar: {e}")))?;
+    let icalendar = jscalendar
+        .into_icalendar()
+        .ok_or_else(|| ErrorKind::InvalidData.error("Failed to convert JSCalendar to iCalendar"))?;
     Ok(Item::from(icalendar.to_string()))
 }
 
 fn icalendar_to_jscalendar(icalendar_str: &str) -> Result<Value> {
-    let icalendar = ICalendar::parse(icalendar_str).map_err(|e| {
-        Error::new(
-            ErrorKind::InvalidInput,
-            format!("Failed to parse iCalendar: {e:?}"),
-        )
-    })?;
+    let icalendar = ICalendar::parse(icalendar_str)
+        .map_err(|e| ErrorKind::InvalidInput.error(format!("Failed to parse iCalendar: {e:?}")))?;
     let jscalendar = icalendar.into_jscalendar();
-    serde_json::to_value(&jscalendar.0).map_err(|e| {
-        Error::new(
-            ErrorKind::Io,
-            format!("Failed to serialize JSCalendar: {e}"),
-        )
-    })
+    serde_json::to_value(&jscalendar.0)
+        .map_err(|e| ErrorKind::Io.error(format!("Failed to serialize JSCalendar: {e}")))
 }
 
 impl<C> JmapStorage<C>
@@ -183,7 +168,7 @@ where
             let changes_response = client
                 .changes::<Calendar>(&current_state, Some(500))
                 .await
-                .map_err(|err| Error::new(ErrorKind::Io, err))?;
+                .map_err(|err| ErrorKind::Io.error(err))?;
 
             let ChangesResponse {
                 new_state,
@@ -228,18 +213,12 @@ where
         // Check connectivity and required capabilities by fetching session resource.
         let (client, _cache) = &*self.inner.lock().await;
         let session = client.get_session_resource().await.map_err(|e| {
-            Error::new(
-                ErrorKind::Unavailable,
-                format!("Failed to fetch JMAP session: {e}"),
-            )
+            ErrorKind::Unavailable.error(format!("Failed to fetch JMAP session: {e}"))
         })?;
 
         // TODO: if item_kind is address_book, check the other capability.
         if !session.supports_calendars() {
-            return Err(Error::new(
-                ErrorKind::Unsupported,
-                "JMAP server does not support calendars",
-            ));
+            return Err(ErrorKind::Unsupported.error("JMAP server does not support calendars"));
         }
 
         Ok(())
@@ -250,30 +229,27 @@ where
         let calendars = client
             .get_collections::<Calendar>()
             .await
-            .map_err(|err| Error::new(ErrorKind::Io, err))?; // TODO: check ErrorKind
+            .map_err(|err| ErrorKind::Io.error(err))?; // TODO: check ErrorKind
         debug!("Discovered {} collections.", calendars.len());
 
         let collections = calendars
             .into_iter()
             .map(|ab| {
+                // TODO: check ErrorKind
                 let id = CollectionId::from_str(&ab.id).map_err(|e| {
-                    Error::new(
-                        ErrorKind::InvalidInput, // TODO: check ErrorKind
-                        format!("Invalid collection id '{}': {}", ab.id, e),
-                    )
+                    ErrorKind::InvalidInput
+                        .error(format!("Invalid collection id '{}': {}", ab.id, e))
                 })?;
                 Ok(DiscoveredCollection::new(ab.id.clone(), id))
             })
             .collect::<Result<Vec<_>>>()?;
 
-        Discovery::try_from(collections).map_err(|e| Error::new(ErrorKind::InvalidData, e))
+        Discovery::try_from(collections).map_err(|e| ErrorKind::InvalidData.error(e))
     }
 
     async fn create_collection(&self, _href: &str) -> Result<Collection> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "JMAP does not support creating collections with specified hrefs",
-        ))
+        Err(ErrorKind::Unsupported
+            .error("JMAP does not support creating collections with specified hrefs"))
     }
 
     async fn delete_collection(&self, href: &str) -> Result<()> {
@@ -289,7 +265,7 @@ where
         client
             .delete_collection::<Calendar>(href, None)
             .await
-            .map_err(|err| Error::new(ErrorKind::Io, err))?; // check ErrorKind
+            .map_err(|err| ErrorKind::Io.error(err))?; // check ErrorKind
 
         Ok(())
     }
@@ -299,7 +275,7 @@ where
         let records = client
             .get_records::<Calendar>(collection_href)
             .await
-            .map_err(|err| Error::new(ErrorKind::Io, err))?; // check ErrorKind
+            .map_err(|err| ErrorKind::Io.error(err))?; // check ErrorKind
 
         Ok(records
             .into_iter()
@@ -324,7 +300,7 @@ where
                 let records = client
                     .get_records::<Calendar>(collection)
                     .await
-                    .map_err(|err| Error::new(ErrorKind::Io, err))?;
+                    .map_err(|err| ErrorKind::Io.error(err))?;
 
                 // All records share the same collection state.
                 let new_state = records
@@ -350,7 +326,7 @@ where
                     let changes_response = client
                         .changes::<Calendar>(&current_state, None)
                         .await
-                        .map_err(|err| Error::new(ErrorKind::Io, err))?;
+                        .map_err(|err| ErrorKind::Io.error(err))?;
 
                     let ChangesResponse {
                         new_state,
@@ -402,12 +378,12 @@ where
         let records = client
             .get_records::<Calendar>(collection_id)
             .await
-            .map_err(|err| Error::new(ErrorKind::Io, err))?; // TODO: check ErrorKind
+            .map_err(|err| ErrorKind::Io.error(err))?; // TODO: check ErrorKind
 
         let record = records
             .into_iter()
             .find(|r| r.id == object_id)
-            .ok_or_else(|| Error::new(ErrorKind::DoesNotExist, "Item not found"))?;
+            .ok_or_else(|| ErrorKind::DoesNotExist.error("Item not found"))?;
 
         let item = jscalendar_to_icalendar(&record.data)?;
         Ok((item, Etag::from(record.state)))
@@ -438,7 +414,7 @@ where
             let records = client
                 .get_records::<Calendar>(collection_id)
                 .await
-                .map_err(|err| Error::new(ErrorKind::Io, err))?; // TODO: check ErrorKind
+                .map_err(|err| ErrorKind::Io.error(err))?; // TODO: check ErrorKind
 
             for record in records {
                 if object_ids.contains(&record.id.as_str()) {
@@ -470,7 +446,7 @@ where
         let record = client
             .create_record::<Calendar>(collection, &json_jscalendar, old_state.as_deref())
             .await
-            .map_err(|err| Error::new(ErrorKind::Io, err))?; // TODO: check ErrorKind
+            .map_err(|err| ErrorKind::Io.error(err))?; // TODO: check ErrorKind
         trace!(
             "Created JSCalendar collection={}, id={}.",
             collection, &record.id
@@ -536,7 +512,7 @@ where
                                     Some(&new_state),
                                 )
                                 .await
-                                .map_err(|err| Error::new(ErrorKind::Io, err))?;
+                                .map_err(|err| ErrorKind::Io.error(err))?;
 
                             // Record the state transition
                             cache.add_transition(
@@ -548,15 +524,13 @@ where
                             return Ok(Etag::from(record.state));
                         }
                         ChangeStatus::Changed | ChangeStatus::Deleted => {
-                            return Err(Error::new(
-                                ErrorKind::InvalidData,
-                                "Etag does not match; item has been modified",
-                            ));
+                            return Err(ErrorKind::InvalidData
+                                .error("Etag does not match; item has been modified"));
                         }
                     }
                 }
 
-                Err(Error::new(ErrorKind::Io, err))
+                Err(ErrorKind::Io.error(err))
             }
         }
     }
@@ -594,7 +568,7 @@ where
                             let final_state = client
                                 .delete_record::<Calendar>(object_id, Some(&new_state))
                                 .await
-                                .map_err(|err| Error::new(ErrorKind::Io, err))?;
+                                .map_err(|err| ErrorKind::Io.error(err))?;
 
                             // Record the state transition
                             cache.add_transition(
@@ -606,10 +580,8 @@ where
                             return Ok(());
                         }
                         ChangeStatus::Changed => {
-                            return Err(Error::new(
-                                ErrorKind::InvalidData,
-                                "Etag does not match; item has been modified",
-                            ));
+                            return Err(ErrorKind::InvalidData
+                                .error("Etag does not match; item has been modified"));
                         }
                         ChangeStatus::Deleted => {
                             return Ok(()); // Item was already deleted 🤷.
@@ -617,24 +589,24 @@ where
                     }
                 }
 
-                Err(Error::new(ErrorKind::Io, err))
+                Err(ErrorKind::Io.error(err))
             }
         }
     }
 
     async fn get_property(&self, href: &str, property: Property) -> Result<Option<String>> {
         if !property.is_valid_for(self.item_kind) {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                format!("property '{property}' not valid for {:?}", self.item_kind),
-            ));
+            return Err(ErrorKind::InvalidInput.error(format!(
+                "property '{property}' not valid for {:?}",
+                self.item_kind
+            )));
         }
 
         let (client, _cache) = &*self.inner.lock().await;
         let calendars = client
             .get_collections::<Calendar>()
             .await
-            .map_err(|err| Error::new(ErrorKind::Io, err))?;
+            .map_err(|err| ErrorKind::Io.error(err))?;
 
         let cal = calendars.into_iter().find(|cal| cal.id == href);
 
@@ -647,11 +619,11 @@ where
     }
 
     async fn set_property(&self, _href: &str, _property: Property, _value: &str) -> Result<()> {
-        Err(Error::new(ErrorKind::Unsupported, "Not yet implemented"))
+        Err(ErrorKind::Unsupported.error("Not yet implemented"))
     }
 
     async fn unset_property(&self, _href: &str, _property: Property) -> Result<()> {
-        Err(Error::new(ErrorKind::Unsupported, "Not yet implemented"))
+        Err(ErrorKind::Unsupported.error("Not yet implemented"))
     }
 
     fn href_for_collection_id(&self, id: &CollectionId) -> Result<Href> {

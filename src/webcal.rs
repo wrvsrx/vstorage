@@ -114,27 +114,21 @@ where
             .method(Method::GET)
             .uri(url)
             .body(String::new())
-            .map_err(|e| Error::new(ErrorKind::InvalidInput, e))?;
+            .map_err(|e| ErrorKind::InvalidInput.error(e))?;
         let response = self
             .http_client
             .clone()
             .call(req)
             .await
-            .map_err(|e| Error::new(ErrorKind::Io, e))?;
+            .map_err(|e| ErrorKind::Io.error(e))?;
 
         match response.status() {
             StatusCode::NOT_FOUND | StatusCode::GONE => {
-                return Err(Error::new(
-                    ErrorKind::DoesNotExist,
-                    "The remote resource does not exist.",
-                ));
+                return Err(ErrorKind::DoesNotExist.error("The remote resource does not exist."));
             }
             StatusCode::OK => {}
             code => {
-                return Err(Error::new(
-                    ErrorKind::Io,
-                    format!("request returned {code}"),
-                ));
+                return Err(ErrorKind::Io.error(format!("request returned {code}")));
             }
         }
 
@@ -142,12 +136,12 @@ where
         let data = body
             .collect()
             .await
-            .map_err(|e| Error::new(ErrorKind::Io, e))?
+            .map_err(|e| ErrorKind::Io.error(e))?
             .to_bytes();
 
         // TODO: handle non-UTF-8 data (e.g.: Content-Type/charset).
         // TODO: can I avoid making a copy of the entire response here?
-        String::from_utf8(data.to_vec()).map_err(|e| Error::new(ErrorKind::InvalidData, e))
+        String::from_utf8(data.to_vec()).map_err(|e| ErrorKind::InvalidData.error(e))
     }
 }
 
@@ -168,10 +162,9 @@ where
         let raw = self.fetch_raw(&self.url).await?;
 
         if !raw.starts_with("BEGIN:VCALENDAR") {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "response for URL doesn't look like a calendar",
-            ));
+            return Err(
+                ErrorKind::InvalidData.error("response for URL doesn't look like a calendar")
+            );
         }
         Ok(())
     }
@@ -189,18 +182,12 @@ where
 
     /// Unsupported for this storage type.
     async fn create_collection(&self, _: &str) -> Result<Collection> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "creating collections via webcal is not supported",
-        ))
+        Err(ErrorKind::Unsupported.error("creating collections via webcal is not supported"))
     }
 
     /// Unsupported for this storage type.
     async fn delete_collection(&self, _: &str) -> Result<()> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "destroying collections via webcal is not supported",
-        ))
+        Err(ErrorKind::Unsupported.error("destroying collections via webcal is not supported"))
     }
 
     /// Enumerates items in this collection.
@@ -214,9 +201,9 @@ where
         // TODO: it would be best if the parser could operate on a stream, although that might
         //       complicate copying VTIMEZONEs inline if they are at the end of the stream.
         let refs = Component::parse(&raw)
-            .map_err(|e| Error::new(ErrorKind::InvalidData, e))?
+            .map_err(|e| ErrorKind::InvalidData.error(e))?
             .into_split_collection()
-            .map_err(|e| Error::new(ErrorKind::InvalidData, e))?
+            .map_err(|e| ErrorKind::InvalidData.error(e))?
             .iter()
             .map(|c| {
                 let item = Item::from(c.to_string());
@@ -239,9 +226,9 @@ where
         // TODO: it would be best if the parser could operate on a stream, although that might
         //       complicate inlining VTIMEZONEs that are at the end.
         let item = Component::parse(&raw)
-            .map_err(|e| Error::new(ErrorKind::InvalidData, e))?
+            .map_err(|e| ErrorKind::InvalidData.error(e))?
             .into_split_collection()
-            .map_err(|e| Error::new(ErrorKind::InvalidData, e))?
+            .map_err(|e| ErrorKind::InvalidData.error(e))?
             .iter()
             .find_map(|c| {
                 let item = Item::from(c.to_string());
@@ -268,9 +255,9 @@ where
         //       complicate inlining VTIMEZONEs that are at the end.
 
         Component::parse(&raw)
-            .map_err(|e| Error::new(ErrorKind::InvalidData, e))?
+            .map_err(|e| ErrorKind::InvalidData.error(e))?
             .into_split_collection()
-            .map_err(|e| Error::new(ErrorKind::InvalidData, e))?
+            .map_err(|e| ErrorKind::InvalidData.error(e))?
             .iter()
             .filter_map(|c| {
                 let item = Item::from(c.to_string());
@@ -296,9 +283,9 @@ where
         // TODO: it would be best if the parser could operate on a stream, although that might
         //       complicate inlining VTIMEZONEs that are at the end.
         let components = Component::parse(&raw)
-            .map_err(|e| Error::new(ErrorKind::InvalidData, e))?
+            .map_err(|e| ErrorKind::InvalidData.error(e))?
             .into_split_collection()
-            .map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+            .map_err(|e| ErrorKind::InvalidData.error(e))?;
 
         components
             .iter()
@@ -320,68 +307,44 @@ where
         _: &Item,
         _: CreateItemOptions,
     ) -> Result<ItemVersion> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "adding items via webcal is not supported",
-        ))
+        Err(ErrorKind::Unsupported.error("adding items via webcal is not supported"))
     }
 
     /// Unsupported for this storage type.
     async fn update_item(&self, _: &str, _: &Etag, _: &Item) -> Result<Etag> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "updating items via webcal is not supported",
-        ))
+        Err(ErrorKind::Unsupported.error("updating items via webcal is not supported"))
     }
 
     /// Unsupported for this storage type.
     async fn set_property(&self, _: &str, _: Property, _: &str) -> Result<()> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "setting metadata via webcal is not supported",
-        ))
+        Err(ErrorKind::Unsupported.error("setting metadata via webcal is not supported"))
     }
 
     /// Unsupported for this storage type.
     async fn unset_property(&self, _: &str, _: Property) -> Result<()> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "unsetting metadata via webcal is not supported",
-        ))
+        Err(ErrorKind::Unsupported.error("unsetting metadata via webcal is not supported"))
     }
 
     /// Unsupported for this storage type.
     async fn get_property(&self, _: &str, _: Property) -> Result<Option<String>> {
         // TODO: return None?
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "getting metadata via webcal is not supported",
-        ))
+        Err(ErrorKind::Unsupported.error("getting metadata via webcal is not supported"))
     }
 
     async fn delete_item(&self, _: &str, _: &Etag) -> Result<()> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "deleting items via webcal is not supported",
-        ))
+        Err(ErrorKind::Unsupported.error("deleting items via webcal is not supported"))
     }
 
     fn href_for_collection_id(&self, id: &CollectionId) -> Result<Href> {
         if id == &self.collection_id {
             Ok(self.url.path().to_string())
         } else {
-            Err(Error::new(
-                ErrorKind::Unsupported,
-                "discovery of arbitrary collections is not supported",
-            ))
+            Err(ErrorKind::Unsupported.error("discovery of arbitrary collections is not supported"))
         }
     }
 
     async fn list_properties(&self, _: &str) -> Result<Vec<FetchedProperty>> {
-        Err(Error::new(
-            ErrorKind::Unsupported,
-            "webcal does not support properties",
-        ))
+        Err(ErrorKind::Unsupported.error("webcal does not support properties"))
     }
 }
 

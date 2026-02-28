@@ -138,7 +138,7 @@ pub(crate) fn parse_list_items(response: Vec<ListedResource>) -> Result<Vec<Item
 impl From<BootstrapError> for Error {
     fn from(value: BootstrapError) -> Self {
         // TODO: not implemented
-        Error::new(ErrorKind::Uncategorised, value)
+        ErrorKind::Uncategorised.error(value)
     }
 }
 
@@ -148,15 +148,15 @@ impl<E: std::fmt::Debug + std::fmt::Display + Send + Sync + 'static>
     fn from(value: libdav::dav::WebDavError<E>) -> Self {
         match value {
             WebDavError::BadStatusCode(StatusCode::NOT_FOUND) => {
-                Error::new(ErrorKind::DoesNotExist, value)
+                ErrorKind::DoesNotExist.error(value)
             }
             WebDavError::BadStatusCode(StatusCode::FORBIDDEN) => {
-                Error::new(ErrorKind::AccessDenied, value)
+                ErrorKind::AccessDenied.error(value)
             }
             WebDavError::PreconditionFailed(precondition) => {
-                Error::new(ErrorKind::PreconditionFailed, precondition)
+                ErrorKind::PreconditionFailed.error(precondition)
             }
-            err => Error::new(ErrorKind::Uncategorised, err), // TODO
+            err => ErrorKind::Uncategorised.error(err), // TODO
         }
     }
 }

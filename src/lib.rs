@@ -169,13 +169,15 @@ pub enum ErrorKind {
 
 impl ErrorKind {
     /// Create a new error of this kind.
-    ///
-    /// This is merely a convenience shortcut to [`Error::new`].
-    fn error<E>(self, source: E) -> Error
+    pub fn error<E>(self, source: E) -> Error
     where
         E: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
-        Error::new(self, source)
+        Error {
+            kind: self,
+            source: Some(source.into()),
+            backtrace: Backtrace::capture(),
+        }
     }
 
     #[must_use]
@@ -200,7 +202,7 @@ impl ErrorKind {
 
 /// Common error type used by all Storage implementations.
 ///
-/// See also [`ErrorKind`].
+/// Use [`ErrorKind`] as an entry point to create new instances.
 #[derive(Debug)]
 pub struct Error {
     kind: ErrorKind,
@@ -209,17 +211,6 @@ pub struct Error {
 }
 
 impl Error {
-    fn new<E>(kind: ErrorKind, source: E) -> Error
-    where
-        E: Into<Box<dyn std::error::Error + Send + Sync>>,
-    {
-        Error {
-            kind,
-            source: Some(source.into()),
-            backtrace: Backtrace::capture(),
-        }
-    }
-
     /// Return the backtrace for this error.
     ///
     /// A backtrace is not always available, see documentation for the [`::std::backtrace`] module.

@@ -16,7 +16,7 @@ use rustix::{
 };
 use tokio::{fs::File, io::AsyncWrite};
 
-use crate::{Error, ErrorKind, Result};
+use crate::{ErrorKind, Result};
 
 /// File implementation which writes atomically.
 ///
@@ -47,7 +47,7 @@ impl AtomicFile {
         } else {
             rustix::fs::open(dirpath, OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
         }
-        .map_err(|e| Error::new(ErrorKind::Io, e))?;
+        .map_err(|e| ErrorKind::Io.error(e))?;
 
         let temp_name = {
             let mut rng = rng();
@@ -70,7 +70,7 @@ impl AtomicFile {
             Mode::from(0o600),
         )
         .map(|fd| File::from(std::fs::File::from(fd)))
-        .map_err(|e| Error::new(ErrorKind::Io, e))?;
+        .map_err(|e| ErrorKind::Io.error(e))?;
 
         Ok(AtomicFile {
             tempfile,
@@ -88,7 +88,7 @@ impl AtomicFile {
     pub fn commit(self) -> Result<()> {
         // TODO: must fsync parent directory first
         rustix::fs::renameat(&self.dir, self.temp_name, &self.dir, self.final_name)
-            .map_err(|e| Error::new(ErrorKind::Io, e))?;
+            .map_err(|e| ErrorKind::Io.error(e))?;
         Ok(())
     }
 
@@ -102,9 +102,9 @@ impl AtomicFile {
             &self.final_name,
             AtFlags::empty(),
         )
-        .map_err(|e| Error::new(ErrorKind::Io, e))?;
+        .map_err(|e| ErrorKind::Io.error(e))?;
         rustix::fs::unlinkat(self.dir, self.temp_name, AtFlags::empty())
-            .map_err(|e| Error::new(ErrorKind::Io, e))?;
+            .map_err(|e| ErrorKind::Io.error(e))?;
         Ok(())
     }
 }

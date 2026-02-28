@@ -74,13 +74,13 @@ where
             .client
             .find_current_user_principal()
             .await
-            .map_err(|e| Error::new(ErrorKind::Io, e))?
-            .ok_or_else(|| Error::new(ErrorKind::Unavailable, "no user principal found"))?;
+            .map_err(|e| ErrorKind::Io.error(e))?
+            .ok_or_else(|| ErrorKind::Unavailable.error("no user principal found"))?;
         let address_book_home_set = self
             .client
             .request(FindAddressBookHomeSet::new(&principal))
             .await
-            .map_err(|e| Error::new(ErrorKind::Io, e))?
+            .map_err(|e| ErrorKind::Io.error(e))?
             .home_sets;
 
         Ok(CardDavStorage {
@@ -136,7 +136,7 @@ where
         self.client
             .request(CheckCardDavSupport::new(&self.client.base_url))
             .await
-            .map_err(|e| Error::new(ErrorKind::Uncategorised, e))
+            .map_err(|e| ErrorKind::Uncategorised.error(e))
     }
 
     /// Finds existing collections for this storage.
@@ -153,7 +153,7 @@ where
                 .client
                 .request(FindAddressBooks::new(home))
                 .await
-                .map_err(|e| Error::new(ErrorKind::Io, e))?;
+                .map_err(|e| ErrorKind::Io.error(e))?;
             collections.append(&mut response.addressbooks);
         }
 
@@ -161,7 +161,7 @@ where
             .into_iter()
             .map(|collection| {
                 collection_id_for_href(&collection.href, self.address_book_id_segment)
-                    .map_err(|e| Error::new(ErrorKind::InvalidData, e))
+                    .map_err(|e| ErrorKind::InvalidData.error(e))
                     .map(|id| DiscoveredCollection::new(collection.href, id))
             })
             .collect::<Result<Vec<_>>>()
@@ -173,7 +173,7 @@ where
         self.client
             .request(CreateAddressBook::new(href))
             .await
-            .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?;
+            .map_err(|e| ErrorKind::Uncategorised.error(e))?;
         Ok(Collection::new(href.to_string()))
     }
 
@@ -191,7 +191,7 @@ where
             .client
             .request(GetAddressBookResources::new(href).with_hrefs([href]))
             .await
-            .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?
+            .map_err(|e| ErrorKind::Uncategorised.error(e))?
             .resources;
 
         // We requested the collection only; only that should be returned.
@@ -204,15 +204,13 @@ where
             .ok_or_else(|| Error::from(ErrorKind::InvalidData))?;
 
         if item.href != href {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                format!("Requested href: {}, got: {}", href, item.href,),
-            ));
+            return Err(ErrorKind::InvalidData
+                .error(format!("Requested href: {}, got: {}", href, item.href,)));
         }
 
         let etag = item
             .content
-            .map_err(|e| Error::new(ErrorKind::Uncategorised, format!("Got status code: {e}")))?
+            .map_err(|e| ErrorKind::Uncategorised.error(format!("Got status code: {e}")))?
             .etag;
         // TODO: specific error kind type for MissingEtag?
 
@@ -228,7 +226,7 @@ where
         self.client
             .request(Delete::new(href).with_etag(&etag))
             .await
-            .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?;
+            .map_err(|e| ErrorKind::Uncategorised.error(e))?;
         Ok(())
     }
 
@@ -247,7 +245,7 @@ where
             .client
             .request(GetAddressBookResources::new(collection_href).with_hrefs([href]))
             .await
-            .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?
+            .map_err(|e| ErrorKind::Uncategorised.error(e))?
             .resources;
 
         if results.len() != 1 {
@@ -256,15 +254,13 @@ where
 
         let item = results.pop().expect("results has exactly one item");
         if item.href != href {
-            return Err(Error::new(
-                ErrorKind::Uncategorised,
-                format!("Requested href: {}, got: {}", href, item.href,),
-            ));
+            return Err(ErrorKind::Uncategorised
+                .error(format!("Requested href: {}, got: {}", href, item.href,)));
         }
 
         let content = item
             .content
-            .map_err(|e| Error::new(ErrorKind::Uncategorised, format!("Got status code: {e}")))?;
+            .map_err(|e| ErrorKind::Uncategorised.error(format!("Got status code: {e}")))?;
 
         Ok((Item::from(content.data), content.etag.into()))
     }
@@ -280,7 +276,7 @@ where
                 GetAddressBookResources::new(collection_href).with_hrefs(hrefs.iter().copied()),
             )
             .await
-            .map_err(|e| Error::new(ErrorKind::Uncategorised, e))?
+            .map_err(|e| ErrorKind::Uncategorised.error(e))?
             .resources
             .into_iter()
             .filter_map(|resource| match resource.content {
@@ -401,10 +397,8 @@ where
         if let Some(home_set) = &self.address_book_home_set.first() {
             Ok(path_for_collection_in_home_set(home_set, id.as_ref()))
         } else {
-            Err(Error::new(
-                ErrorKind::PreconditionFailed,
-                "address book home set not found in carddav server",
-            ))
+            Err(ErrorKind::PreconditionFailed
+                .error("address book home set not found in carddav server"))
         }
     }
 

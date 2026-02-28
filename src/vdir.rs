@@ -112,15 +112,12 @@ impl Storage for VdirStorage {
     async fn check(&self) -> Result<()> {
         let meta = metadata(&self.path)
             .await
-            .map_err(|e| Error::new(ErrorKind::DoesNotExist, e))?;
+            .map_err(|e| ErrorKind::DoesNotExist.error(e))?;
 
         if meta.is_dir() {
             Ok(())
         } else {
-            Err(Error::new(
-                ErrorKind::NotAStorage,
-                "path is not a directory",
-            ))
+            Err(ErrorKind::NotAStorage.error("path is not a directory"))
         }
     }
 
@@ -135,13 +132,11 @@ impl Storage for VdirStorage {
             let href = entry
                 .file_name()
                 .into_string()
-                .map_err(|_| Error::new(ErrorKind::InvalidData, "collection id is not utf8"))?;
+                .map_err(|_| ErrorKind::InvalidData.error("collection id is not utf8"))?;
             if href.starts_with('.') {
                 continue;
             }
-            let id = href
-                .parse()
-                .map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+            let id = href.parse().map_err(|e| ErrorKind::InvalidData.error(e))?;
             collections.push(DiscoveredCollection::new(href, id));
         }
 
@@ -302,10 +297,7 @@ impl Storage for VdirStorage {
 
         let actual_etag = etag_for_path(&filename).await?;
         if *etag != actual_etag {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "etag mismatch when updating item",
-            ));
+            return Err(ErrorKind::InvalidData.error("etag mismatch when updating item"));
         }
 
         let file_lock = self.file_locks.lock_file(filename.as_str()).await;
@@ -327,7 +319,7 @@ impl Storage for VdirStorage {
 
         let actual_etag = etag_for_path(&filename).await?;
         if *etag != actual_etag {
-            return Err(Error::new(ErrorKind::InvalidData, "wrong etag"));
+            return Err(ErrorKind::InvalidData.error("wrong etag"));
         }
 
         let file_lock = self.file_locks.lock_file(filename.as_str()).await;
@@ -361,10 +353,9 @@ impl VdirStorage {
     /// If the input path is not an absolute path.
     pub fn builder(path: Utf8PathBuf) -> Result<VdirStorageBuilder> {
         if !path.is_absolute() {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "VdirStorage must be created with absolute path",
-            ));
+            return Err(
+                ErrorKind::InvalidInput.error("VdirStorage must be created with absolute path")
+            );
         }
         Ok(VdirStorageBuilder {
             path,
@@ -418,16 +409,12 @@ fn build_collection_path(root: &Utf8Path, collection_href: &str) -> Result<Utf8P
     let href = Utf8Path::new(collection_href);
     let mut components = href.components();
     if !matches!(components.next(), Some(Utf8Component::Normal(_))) {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            "collection href must be a valid directory name",
-        ));
+        return Err(ErrorKind::InvalidInput.error("collection href must be a valid directory name"));
     }
     if components.next().is_some() {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            "collection href must contain exactly one component",
-        ));
+        return Err(
+            ErrorKind::InvalidInput.error("collection href must contain exactly one component")
+        );
     }
 
     Ok(root.join(href))
@@ -441,30 +428,23 @@ fn build_item_path(root: &Utf8Path, extension: &str, href: &str) -> Result<Utf8P
 
     let mut components = href.components();
     if !matches!(components.next(), Some(Utf8Component::Normal(_))) {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            "first component of item href must be a regular filename",
-        ));
+        return Err(ErrorKind::InvalidInput
+            .error("first component of item href must be a regular filename"));
     }
     if let Some(Utf8Component::Normal(name)) = components.next() {
         let name = Utf8Path::new(name);
         if name.extension() != Some(extension) {
-            Err(Error::new(
-                ErrorKind::InvalidInput,
-                "item href does not have an extension matching this storage",
-            ))?;
+            Err(ErrorKind::InvalidInput
+                .error("item href does not have an extension matching this storage"))?;
         }
     } else {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            "second component of item href must be a regular filename",
-        ));
+        return Err(ErrorKind::InvalidInput
+            .error("second component of item href must be a regular filename"));
     }
     if components.next().is_some() {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            "item href cannot contain more than two components",
-        ));
+        return Err(
+            ErrorKind::InvalidInput.error("item href cannot contain more than two components")
+        );
     }
 
     Ok(root.join(href))
@@ -480,7 +460,7 @@ fn href_for_path(root: &Utf8Path, path: &Path) -> Result<String> {
         // This never takes external input. If this panics, we have a bug.
         .expect("path of item must include storage path as prefix")
         .to_str()
-        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "Filename is not valid UTF-8"))
+        .ok_or_else(|| ErrorKind::InvalidData.error("Filename is not valid UTF-8"))
         .map(str::to_string)
 }
 
