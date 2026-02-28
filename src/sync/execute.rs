@@ -192,7 +192,6 @@ impl Executor {
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
         match &op {
-            CollectionOp::NoAction { .. } => Ok(()),
             CollectionOp::SaveToStatus {
                 mapping,
                 completion,

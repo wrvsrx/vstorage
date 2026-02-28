@@ -89,9 +89,6 @@ pub enum CollectionOp {
         wait_for_items: DeletionWaitHandle,
     },
 
-    /// Collection requires no action (already in sync).
-    NoAction { mapping_uid: MappingUid },
-
     /// Store sync token for a collection side.
     StoreSyncToken {
         mapping_uid: MappingUidSource,
@@ -328,9 +325,6 @@ impl std::fmt::Display for CollectionOp {
             CollectionOp::Delete { mapping, side, .. } => {
                 let alias = mapping.alias();
                 write!(f, "delete collection '{alias}' from storage {side}",)
-            }
-            CollectionOp::NoAction { mapping_uid } => {
-                write!(f, "no action for collection (uid: {mapping_uid:?})")
             }
             CollectionOp::StoreSyncToken {
                 mapping_uid, side, ..
