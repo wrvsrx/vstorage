@@ -299,8 +299,8 @@ async fn sync_deletion_from_a() {
     let ops: Vec<Operation> = operations.try_collect().await.unwrap();
     let has_delete_b = ops
         .iter()
-        .any(|op| matches!(op, Operation::Item(ItemOp::DeleteB { .. })));
-    assert!(has_delete_b, "Should generate DeleteB operation");
+        .any(|op| matches!(op, Operation::Item(ItemOp::Delete(d)) if d.side == Side::B));
+    assert!(has_delete_b, "Should generate Delete(side: B) operation");
 
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
     Executor::new(drop)
@@ -369,8 +369,8 @@ async fn sync_deletion_from_b() {
     let ops: Vec<Operation> = operations.try_collect().await.unwrap();
     let has_delete_a = ops
         .iter()
-        .any(|op| matches!(op, Operation::Item(ItemOp::DeleteA { .. })));
-    assert!(has_delete_a, "Should generate DeleteA operation");
+        .any(|op| matches!(op, Operation::Item(ItemOp::Delete(d)) if d.side == Side::A));
+    assert!(has_delete_a, "Should generate Delete(side: A) operation");
 
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
     Executor::new(drop)
@@ -414,8 +414,11 @@ async fn sync_creation_from_a() {
     let ops: Vec<Operation> = operations.try_collect().await.unwrap();
     let has_write_in_b = ops
         .iter()
-        .any(|op| matches!(op, Operation::Item(ItemOp::WriteInB(_))));
-    assert!(has_write_in_b, "Should generate WriteInB operation");
+        .any(|op| matches!(op, Operation::Item(ItemOp::Write(w)) if w.target_side == Side::B));
+    assert!(
+        has_write_in_b,
+        "Should generate Write(target_side: B) operation"
+    );
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_a();
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
@@ -460,8 +463,11 @@ async fn sync_creation_from_b() {
     let ops: Vec<Operation> = operations.try_collect().await.unwrap();
     let has_write_in_a = ops
         .iter()
-        .any(|op| matches!(op, Operation::Item(ItemOp::WriteInA(_))));
-    assert!(has_write_in_a, "Should generate WriteInA operation");
+        .any(|op| matches!(op, Operation::Item(ItemOp::Write(w)) if w.target_side == Side::A));
+    assert!(
+        has_write_in_a,
+        "Should generate Write(target_side: A) operation"
+    );
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_b();
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
@@ -577,8 +583,8 @@ async fn empty_on_empty_sync() {
     let ops: Vec<Operation> = operations.try_collect().await.unwrap();
     let has_delete_b = ops
         .iter()
-        .any(|op| matches!(op, Operation::Item(ItemOp::DeleteB { .. })));
-    assert!(has_delete_b, "Should generate DeleteB operation");
+        .any(|op| matches!(op, Operation::Item(ItemOp::Delete(d)) if d.side == Side::B));
+    assert!(has_delete_b, "Should generate Delete(side: B) operation");
 }
 
 #[tokio::test]
@@ -835,22 +841,23 @@ async fn sync_continues_after_unchanged_items() {
     // Collect all operations to verify the correct ones are generated.
     let operations: Vec<_> = plan.try_collect().await.unwrap();
 
-    // Should have exactly one item operation: WriteInB for item3.
+    // Should have exactly one item operation: Write(target_side: B) for item3.
     assert_eq!(operations.len(), 1);
     match &operations[0] {
-        Operation::Item(ItemOp::WriteInB(write)) => {
+        Operation::Item(ItemOp::Write(write)) => {
+            assert_eq!(write.target_side, Side::B);
             assert!(
                 write
-                    .source_a
+                    .source
                     .data
                     .as_ref()
-                    .expect("WriteInB should have data")
+                    .expect("Write should have data")
                     .as_str()
                     .contains("Event Three MODIFIED"),
-                "WriteInB should contain the modified content"
+                "Write should contain the modified content"
             );
         }
-        other => panic!("Expected WriteInB operation, got {:?}", other),
+        other => panic!("Expected Write operation, got {:?}", other),
     }
 
     let plan = Plan::new(

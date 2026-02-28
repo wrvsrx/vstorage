@@ -123,6 +123,17 @@ pub struct StatusVersions {
     pub b: ItemVersion,
 }
 
+impl StatusVersions {
+    /// Get the version for a specific side.
+    #[must_use]
+    pub fn for_side(&self, side: Side) -> &ItemVersion {
+        match side {
+            Side::A => &self.a,
+            Side::B => &self.b,
+        }
+    }
+}
+
 pub(super) struct PropertyStatus {
     // The name of the property
     pub(super) property: String,

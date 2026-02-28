@@ -130,6 +130,7 @@ mod test {
             declare::{OnEmpty, StoragePair, SyncedCollection},
             operation::{CollectionOp, ItemOp, Operation},
             plan::Plan,
+            status::Side,
         },
         vdir::VdirStorage,
     };
@@ -248,7 +249,7 @@ mod test {
                             "more than one collection creation event"
                         );
                     }
-                    Operation::Item(ItemOp::WriteInA(_) | ItemOp::WriteInB(_)) => {
+                    Operation::Item(ItemOp::Write(w)) if w.target_side == Side::B => {
                         assert!(
                             first_item_pos.replace(i).is_none(),
                             "more than one item write event"
@@ -343,7 +344,7 @@ mod test {
         for (i, op_result) in operations.iter().enumerate() {
             if let Ok(op) = op_result {
                 match op {
-                    Operation::Item(ItemOp::DeleteA(_)) => {
+                    Operation::Item(ItemOp::Delete(d)) if d.side == Side::A => {
                         if first_item_delete_pos.is_none() {
                             first_item_delete_pos = Some(i);
                         }

@@ -14,7 +14,7 @@ use crate::{
     base::{CreateItemOptions, ItemVersion, Storage},
     disco::DiscoveredCollection,
     sync::{
-        operation::{DeleteA, DeleteB, StatusOnly, WriteInA, WriteInB, WriteMode},
+        operation::{DeleteItem, StatusOnly, WriteItem, WriteMode},
         ordering::CompletionDroppedError,
     },
 };
@@ -293,10 +293,8 @@ impl Executor {
 
         let _deletion_completion = match &mut op {
             ItemOp::StatusOnly(data) => data.on_complete.take(),
-            ItemOp::WriteInA(data) => data.on_complete.take(),
-            ItemOp::WriteInB(data) => data.on_complete.take(),
-            ItemOp::DeleteA(data) => data.on_complete.take(),
-            ItemOp::DeleteB(data) => data.on_complete.take(),
+            ItemOp::Write(data) => data.on_complete.take(),
+            ItemOp::Delete(data) => data.on_complete.take(),
             ItemOp::Conflict {
                 deletion_completion,
                 ..
@@ -304,19 +302,14 @@ impl Executor {
         };
 
         // Note: _deletion_completion will be automatically dropped at the end of this function,
-        // signaling completion even on error.
+        // signalling completion even on error.
         match op {
             ItemOp::StatusOnly(data) => self.execute_status_action(data, status).await,
-            ItemOp::WriteInA(data) => {
-                self.execute_write_a(data, storage_a, storage_b, status)
+            ItemOp::Write(data) => self.execute_write(data, storage_a, storage_b, status).await,
+            ItemOp::Delete(data) => {
+                self.execute_delete(data, storage_a, storage_b, status)
                     .await
             }
-            ItemOp::WriteInB(data) => {
-                self.execute_write_b(data, storage_a, storage_b, status)
-                    .await
-            }
-            ItemOp::DeleteA(data) => self.execute_delete_a(data, storage_a, status).await,
-            ItemOp::DeleteB(data) => self.execute_delete_b(data, storage_b, status).await,
             ItemOp::Conflict {
                 info,
                 mapping,
@@ -508,25 +501,31 @@ impl Executor {
         }
     }
 
-    /// Execute [`WriteInA`] operation.
-    ///
-    /// Writes an item to storage A from source in storage B.
+    /// Execute a write operation, writing an item to the target side.
     #[allow(clippy::too_many_lines)]
-    async fn execute_write_a(
+    async fn execute_write(
         &self,
-        data: WriteInA,
+        data: WriteItem,
         storage_a: &dyn Storage,
         storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
+        let (source_storage, target_storage) = match data.target_side {
+            Side::A => (storage_b, storage_a),
+            Side::B => (storage_a, storage_b),
+        };
+
         debug!(
-            "Writing item to A from {}",
-            data.source_b.state.version.href
+            "Writing item to {} from {}",
+            data.target_side, data.source.state.version.href
         );
 
-        let item_data = match &data.source_b.data {
+        let item_data = match &data.source.data {
             Some(d) => Cow::Borrowed(d),
-            None => match storage_b.get_item(&data.source_b.state.version.href).await {
+            None => match source_storage
+                .get_item(&data.source.state.version.href)
+                .await
+            {
                 Ok((item, _etag)) => Cow::Owned(item),
                 Err(e) => {
                     (self.on_error)(SyncError::new(
@@ -538,26 +537,30 @@ impl Executor {
             },
         };
 
-        let new_b = data.source_b.to_item_ver();
+        let source_ver = data.source.to_item_ver();
         match &data.mode {
             WriteMode::CreateNew { collection } => match data.mapping_uid.clone().resolve().await {
                 Ok(mapping_uid) => {
                     match self
                         .create_item(
-                            storage_a,
+                            target_storage,
                             collection,
                             &item_data,
                             Operation::Item(data.clone().into()),
                         )
                         .await
                     {
-                        Some(new_a) => status.insert_item(
-                            mapping_uid,
-                            &item_data.ident(),
-                            &item_data.hash(),
-                            &new_a,
-                            &new_b,
-                        ),
+                        Some(target_ver) => {
+                            let (a, b) =
+                                ordered_versions(data.target_side, &target_ver, &source_ver);
+                            status.insert_item(
+                                mapping_uid,
+                                &item_data.ident(),
+                                &item_data.hash(),
+                                a,
+                                b,
+                            )
+                        }
                         None => Ok(()),
                     }
                 }
@@ -572,15 +575,16 @@ impl Executor {
             WriteMode::CreateRefresh { collection, old } => {
                 match self
                     .create_item(
-                        storage_a,
+                        target_storage,
                         collection,
                         &item_data,
                         Operation::Item(data.clone().into()),
                     )
                     .await
                 {
-                    Some(new_a) => {
-                        status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
+                    Some(target_ver) => {
+                        let (a, b) = ordered_versions(data.target_side, &target_ver, &source_ver);
+                        status.update_item(&item_data.hash(), &old.a, &old.b, a, b)
                     }
                     None => Ok(()),
                 }
@@ -589,7 +593,7 @@ impl Executor {
                 Ok(mapping_uid) => {
                     match self
                         .update_item(
-                            storage_a,
+                            target_storage,
                             &target.href,
                             &target.etag,
                             &item_data,
@@ -597,13 +601,18 @@ impl Executor {
                         )
                         .await
                     {
-                        Some(etag) => status.insert_item(
-                            mapping_uid,
-                            &item_data.ident(),
-                            &item_data.hash(),
-                            &ItemVersion::new(target.href.clone(), etag),
-                            &new_b,
-                        ),
+                        Some(etag) => {
+                            let target_ver = ItemVersion::new(target.href.clone(), etag);
+                            let (a, b) =
+                                ordered_versions(data.target_side, &target_ver, &source_ver);
+                            status.insert_item(
+                                mapping_uid,
+                                &item_data.ident(),
+                                &item_data.hash(),
+                                a,
+                                b,
+                            )
+                        }
                         None => Ok(()),
                     }
                 }
@@ -616,19 +625,21 @@ impl Executor {
                 }
             },
             WriteMode::UpdateExisting { old } => {
+                let old_target = old.for_side(data.target_side);
                 match self
                     .update_item(
-                        storage_a,
-                        &old.a.href,
-                        &old.a.etag,
+                        target_storage,
+                        &old_target.href,
+                        &old_target.etag,
                         &item_data,
                         Operation::Item(data.clone().into()),
                     )
                     .await
                 {
                     Some(etag) => {
-                        let new_a = ItemVersion::new(old.a.href.clone(), etag);
-                        status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
+                        let target_ver = ItemVersion::new(old_target.href.clone(), etag);
+                        let (a, b) = ordered_versions(data.target_side, &target_ver, &source_ver);
+                        status.update_item(&item_data.hash(), &old.a, &old.b, a, b)
                     }
                     None => Ok(()),
                 }
@@ -636,7 +647,7 @@ impl Executor {
             WriteMode::UpdateForce { target, old } => {
                 match self
                     .update_item(
-                        storage_a,
+                        target_storage,
                         &target.href,
                         &target.etag,
                         &item_data,
@@ -645,8 +656,9 @@ impl Executor {
                     .await
                 {
                     Some(etag) => {
-                        let new_a = ItemVersion::new(target.href.clone(), etag);
-                        status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
+                        let target_ver = ItemVersion::new(target.href.clone(), etag);
+                        let (a, b) = ordered_versions(data.target_side, &target_ver, &source_ver);
+                        status.update_item(&item_data.hash(), &old.a, &old.b, a, b)
                     }
                     None => Ok(()),
                 }
@@ -654,196 +666,23 @@ impl Executor {
         }
     }
 
-    /// Execute [`WriteInB`] operation.
-    ///
-    /// Writes an item to storage B from source in storage A.
-    #[allow(clippy::too_many_lines)]
-    async fn execute_write_b(
+    /// Execute a delete operation, removing an item from one side.
+    async fn execute_delete(
         &self,
-        data: WriteInB,
+        data: DeleteItem,
         storage_a: &dyn Storage,
         storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
-        debug!(
-            "Writing item to B from {}",
-            data.source_a.state.version.href
-        );
-
-        let item_data = match &data.source_a.data {
-            Some(d) => Cow::Borrowed(d),
-            None => match storage_a.get_item(&data.source_a.state.version.href).await {
-                Ok((item, _etag)) => Cow::Owned(item),
-                Err(e) => {
-                    (self.on_error)(SyncError::new(
-                        Operation::Item(data.clone().into()),
-                        ExecutionError::Storage(e),
-                    ));
-                    return Ok(());
-                }
-            },
+        let storage = match data.side {
+            Side::A => storage_a,
+            Side::B => storage_b,
         };
 
-        let new_a = data.source_a.to_item_ver();
-        match &data.mode {
-            WriteMode::CreateNew { collection } => match data.mapping_uid.clone().resolve().await {
-                Ok(mapping_uid) => {
-                    match self
-                        .create_item(
-                            storage_b,
-                            collection,
-                            &item_data,
-                            Operation::Item(data.clone().into()),
-                        )
-                        .await
-                    {
-                        Some(new_b) => status.insert_item(
-                            mapping_uid,
-                            &item_data.ident(),
-                            &item_data.hash(),
-                            &new_a,
-                            &new_b,
-                        ),
-                        None => Ok(()),
-                    }
-                }
-                Err(err) => {
-                    (self.on_error)(SyncError::new(
-                        Operation::Item(data.clone().into()),
-                        err.into(),
-                    ));
-                    Ok(())
-                }
-            },
-            WriteMode::CreateRefresh { collection, old } => {
-                match self
-                    .create_item(
-                        storage_b,
-                        collection,
-                        &item_data,
-                        Operation::Item(data.clone().into()),
-                    )
-                    .await
-                {
-                    Some(new_b) => {
-                        status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
-                    }
-                    None => Ok(()),
-                }
-            }
-            WriteMode::UpdateNew { target } => match data.mapping_uid.clone().resolve().await {
-                Ok(mapping_uid) => {
-                    match self
-                        .update_item(
-                            storage_b,
-                            &target.href,
-                            &target.etag,
-                            &item_data,
-                            Operation::Item(data.clone().into()),
-                        )
-                        .await
-                    {
-                        Some(etag) => status.insert_item(
-                            mapping_uid,
-                            &item_data.ident(),
-                            &item_data.hash(),
-                            &new_a,
-                            &ItemVersion::new(target.href.clone(), etag),
-                        ),
-                        None => Ok(()),
-                    }
-                }
-                Err(err) => {
-                    (self.on_error)(SyncError::new(
-                        Operation::Item(data.clone().into()),
-                        err.into(),
-                    ));
-                    Ok(())
-                }
-            },
-            WriteMode::UpdateExisting { old } => {
-                match self
-                    .update_item(
-                        storage_b,
-                        &old.b.href,
-                        &old.b.etag,
-                        &item_data,
-                        Operation::Item(data.clone().into()),
-                    )
-                    .await
-                {
-                    Some(etag) => {
-                        let new_b = ItemVersion::new(old.b.href.clone(), etag);
-                        status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
-                    }
-                    None => Ok(()),
-                }
-            }
-            WriteMode::UpdateForce { target, old } => {
-                match self
-                    .update_item(
-                        storage_b,
-                        &target.href,
-                        &target.etag,
-                        &item_data,
-                        Operation::Item(data.clone().into()),
-                    )
-                    .await
-                {
-                    Some(etag) => {
-                        let new_b = ItemVersion::new(target.href.clone(), etag);
-                        status.update_item(&item_data.hash(), &old.a, &old.b, &new_a, &new_b)
-                    }
-                    None => Ok(()),
-                }
-            }
-        }
-    }
+        debug!("Deleting from {}: {}", data.side, data.target.href);
 
-    /// Execute [`DeleteA`] operation.
-    async fn execute_delete_a(
-        &self,
-        data: DeleteA,
-        storage_a: &dyn Storage,
-        status: &StatusDatabase,
-    ) -> Result<(), StatusError> {
-        debug!("Deleting from A: {}", data.target_a.href);
-
-        match storage_a
-            .delete_item(&data.target_a.href, &data.target_a.etag)
-            .await
-        {
-            Ok(()) => {
-                let mapping_uid = match data.mapping_uid.clone().resolve().await {
-                    Ok(uid) => uid,
-                    Err(err) => {
-                        (self.on_error)(SyncError::new(Operation::Item(data.into()), err.into()));
-                        return Ok(());
-                    }
-                };
-                status.delete_item(mapping_uid, &data.uid)
-            }
-            Err(err) => {
-                (self.on_error)(SyncError::new(
-                    Operation::Item(data.into()),
-                    ExecutionError::Storage(err),
-                ));
-                Ok(())
-            }
-        }
-    }
-
-    /// Execute [`DeleteB`] operation.
-    async fn execute_delete_b(
-        &self,
-        data: DeleteB,
-        storage_b: &dyn Storage,
-        status: &StatusDatabase,
-    ) -> Result<(), StatusError> {
-        debug!("Deleting from B: {}", data.target_b.href);
-
-        match storage_b
-            .delete_item(&data.target_b.href, &data.target_b.etag)
+        match storage
+            .delete_item(&data.target.href, &data.target.etag)
             .await
         {
             Ok(()) => {
@@ -962,6 +801,18 @@ async fn create_both_collections(
     }
 
     Ok(Ok(status.get_or_add_collection(href_a, href_b)?))
+}
+
+/// Order two item versions into (A, B) based on which side is the target.
+fn ordered_versions<'a>(
+    target_side: Side,
+    target_ver: &'a ItemVersion,
+    source_ver: &'a ItemVersion,
+) -> (&'a ItemVersion, &'a ItemVersion) {
+    match target_side {
+        Side::A => (target_ver, source_ver),
+        Side::B => (source_ver, target_ver),
+    }
 }
 
 async fn check_id_matches_expected(

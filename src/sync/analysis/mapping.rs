@@ -4,7 +4,7 @@
 
 //! Collection mapping types.
 
-use crate::{CollectionId, Href};
+use crate::{CollectionId, Href, sync::status::Side};
 
 /// Mapping of two collections, resolved based on the storage's current state.
 ///
@@ -35,6 +35,15 @@ impl ResolvedMapping {
     #[must_use]
     pub fn b(&self) -> &ResolvedCollection {
         &self.b
+    }
+
+    /// Returns resolved data for the collection on the given side.
+    #[must_use]
+    pub fn for_side(&self, side: Side) -> &ResolvedCollection {
+        match side {
+            Side::A => &self.a,
+            Side::B => &self.b,
+        }
     }
 }
 

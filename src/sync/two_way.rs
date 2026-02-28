@@ -18,8 +18,7 @@ use super::{
     },
     conflict::ConflictInfo,
     operation::{
-        DeleteA, DeleteB, ItemOp, MappingUidSource, PropertyOp, StatusOnly, WriteInA, WriteInB,
-        WriteMode,
+        DeleteItem, ItemOp, MappingUidSource, PropertyOp, StatusOnly, WriteItem, WriteMode,
     },
     ordering::{DeletionBarrier, DeletionCompletionHandle},
     status::{MappingUid, Side},
@@ -196,16 +195,18 @@ impl TwoWaySync {
         on_complete: Option<DeletionCompletionHandle>,
     ) -> ItemOp {
         match item {
-            NewItem::OnlyA { a } => ItemOp::WriteInB(WriteInB {
-                source_a: ItemSource::from(a),
+            NewItem::OnlyA { a } => ItemOp::Write(WriteItem {
+                source: ItemSource::from(a),
+                target_side: Side::B,
                 mode: WriteMode::CreateNew {
                     collection: mapping.b().href().clone(),
                 },
                 mapping_uid: mapping_uid_source,
                 on_complete,
             }),
-            NewItem::OnlyB { b } => ItemOp::WriteInA(WriteInA {
-                source_b: ItemSource::from(b),
+            NewItem::OnlyB { b } => ItemOp::Write(WriteItem {
+                source: ItemSource::from(b),
+                target_side: Side::A,
                 mode: WriteMode::CreateNew {
                     collection: mapping.a().href().clone(),
                 },
@@ -259,37 +260,51 @@ impl TwoWaySync {
                 mapping_uid,
                 on_complete,
             })),
-            ExistingItemPresence::OnlyA { a } => {
-                Some(Self::plan_only_a(a, status, mapping, on_complete))
-            }
-            ExistingItemPresence::OnlyB { b } => {
-                Some(Self::plan_only_b(b, status, mapping, on_complete))
-            }
+            ExistingItemPresence::OnlyA { a } => Some(Self::plan_only_one_side(
+                a,
+                Side::A,
+                status,
+                mapping,
+                on_complete,
+            )),
+            ExistingItemPresence::OnlyB { b } => Some(Self::plan_only_one_side(
+                b,
+                Side::B,
+                status,
+                mapping,
+                on_complete,
+            )),
             ExistingItemPresence::OnBoth { a, b } => {
                 Self::plan_both(a, b, status, mapping, on_complete)
             }
         }
     }
 
-    /// Plan for item existing only on A with status.
-    fn plan_only_a(
-        a: SideState,
+    /// Plan for item existing only on one side with status (deleted from the other).
+    fn plan_only_one_side(
+        present: SideState,
+        present_side: Side,
         status: ItemPairStatus,
         mapping: &Arc<ResolvedMapping>,
         on_complete: Option<DeletionCompletionHandle>,
     ) -> ItemOp {
         let mapping_uid = MappingUidSource::Immediate(status.mapping_uid);
+        let absent_side = present_side.opposite();
 
-        match a {
+        match present {
             SideState::Changed { state, data } if state.hash != status.hash => {
-                warn!("Item deleted in B but changed in A: {}.", state.uid);
-                ItemOp::WriteInB(WriteInB {
-                    source_a: ItemSource {
+                warn!(
+                    "Item deleted in {} but changed in {}: {}.",
+                    absent_side, present_side, state.uid
+                );
+                ItemOp::Write(WriteItem {
+                    source: ItemSource {
                         state,
                         data: Some(data),
                     },
+                    target_side: absent_side,
                     mode: WriteMode::CreateRefresh {
-                        collection: mapping.b().href().clone(),
+                        collection: mapping.for_side(absent_side).href().clone(),
                         old: status.into(),
                     },
                     mapping_uid,
@@ -297,45 +312,10 @@ impl TwoWaySync {
                 })
             }
             SideState::Changed { state, .. } | SideState::Unchanged { state } => {
-                ItemOp::DeleteA(DeleteA {
+                ItemOp::Delete(DeleteItem {
                     uid: state.uid.clone(),
-                    target_a: state.version,
-                    mapping_uid,
-                    on_complete,
-                })
-            }
-        }
-    }
-
-    /// Plan for item existing only on B with status.
-    fn plan_only_b(
-        b: SideState,
-        status: ItemPairStatus,
-        mapping: &Arc<ResolvedMapping>,
-        on_complete: Option<DeletionCompletionHandle>,
-    ) -> ItemOp {
-        let mapping_uid = MappingUidSource::Immediate(status.mapping_uid);
-
-        match b {
-            SideState::Changed { state, data } if state.hash != status.hash => {
-                warn!("Item deleted in A but changed in B: {}.", state.uid);
-                ItemOp::WriteInA(WriteInA {
-                    source_b: ItemSource {
-                        state,
-                        data: Some(data),
-                    },
-                    mode: WriteMode::CreateRefresh {
-                        collection: mapping.a().href().clone(),
-                        old: status.into(),
-                    },
-                    mapping_uid,
-                    on_complete,
-                })
-            }
-            SideState::Changed { state, .. } | SideState::Unchanged { state } => {
-                ItemOp::DeleteB(DeleteB {
-                    uid: state.uid.clone(),
-                    target_b: state.version,
+                    target: state.version,
+                    side: present_side,
                     mapping_uid,
                     on_complete,
                 })
@@ -373,23 +353,25 @@ impl TwoWaySync {
                     on_complete,
                 }))
             }
-            (SideState::Changed { state: a, data }, SideState::Unchanged { .. }) => {
-                Some(ItemOp::WriteInB(WriteInB {
-                    source_a: ItemSource {
-                        state: a,
+            (SideState::Changed { state, data }, SideState::Unchanged { .. }) => {
+                Some(ItemOp::Write(WriteItem {
+                    source: ItemSource {
+                        state,
                         data: Some(data),
                     },
+                    target_side: Side::B,
                     mode: WriteMode::UpdateExisting { old },
                     mapping_uid,
                     on_complete,
                 }))
             }
             (SideState::Unchanged { .. }, SideState::Changed { state, data }) => {
-                Some(ItemOp::WriteInA(WriteInA {
-                    source_b: ItemSource {
+                Some(ItemOp::Write(WriteItem {
+                    source: ItemSource {
                         state,
                         data: Some(data),
                     },
+                    target_side: Side::A,
                     mode: WriteMode::UpdateExisting { old },
                     mapping_uid,
                     on_complete,

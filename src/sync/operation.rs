@@ -171,67 +171,40 @@ pub enum WriteMode {
     },
 }
 
-/// Write item to storage A from source in storage B.
+/// Write item to the target side from the source on the opposite side.
 #[derive(Debug, Clone)]
-pub struct WriteInA {
-    pub source_b: ItemSource,
+pub struct WriteItem {
+    /// Data from the source side (the side being read from).
+    pub source: ItemSource,
+    /// Which side to write to.
+    pub target_side: Side,
     pub mode: WriteMode,
     pub mapping_uid: MappingUidSource,
     /// Optional handle to signal collection deletion barrier when this operation completes.
     pub on_complete: Option<DeletionCompletionHandle>,
 }
 
-impl From<WriteInA> for ItemOp {
-    fn from(inner: WriteInA) -> Self {
-        ItemOp::WriteInA(inner)
+impl From<WriteItem> for ItemOp {
+    fn from(inner: WriteItem) -> Self {
+        ItemOp::Write(inner)
     }
 }
 
-/// Write item to storage B from source in storage A.
+/// Delete item from one side.
 #[derive(Debug, Clone)]
-pub struct WriteInB {
-    pub source_a: ItemSource,
-    pub mode: WriteMode,
-    pub mapping_uid: MappingUidSource,
-    /// Optional handle to signal collection deletion barrier when this operation completes.
-    pub on_complete: Option<DeletionCompletionHandle>,
-}
-
-impl From<WriteInB> for ItemOp {
-    fn from(inner: WriteInB) -> Self {
-        ItemOp::WriteInB(inner)
-    }
-}
-
-/// Delete item from storage A.
-#[derive(Debug, Clone)]
-pub struct DeleteA {
-    pub target_a: ItemVersion,
+pub struct DeleteItem {
+    pub target: ItemVersion,
+    /// Which side to delete from.
+    pub side: Side,
     pub uid: String,
     pub mapping_uid: MappingUidSource,
     /// Optional handle to signal collection deletion barrier when this operation completes.
     pub on_complete: Option<DeletionCompletionHandle>,
 }
 
-impl From<DeleteA> for ItemOp {
-    fn from(inner: DeleteA) -> Self {
-        ItemOp::DeleteA(inner)
-    }
-}
-
-/// Delete item from storage B.
-#[derive(Debug, Clone)]
-pub struct DeleteB {
-    pub target_b: ItemVersion,
-    pub uid: String,
-    pub mapping_uid: MappingUidSource,
-    /// Optional handle to signal collection deletion barrier when this operation completes.
-    pub on_complete: Option<DeletionCompletionHandle>,
-}
-
-impl From<DeleteB> for ItemOp {
-    fn from(inner: DeleteB) -> Self {
-        ItemOp::DeleteB(inner)
+impl From<DeleteItem> for ItemOp {
+    fn from(inner: DeleteItem) -> Self {
+        ItemOp::Delete(inner)
     }
 }
 
@@ -254,21 +227,13 @@ impl From<StatusOnly> for ItemOp {
 #[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum ItemOp {
-    /// Write item to storage A from source in B.
+    /// Write item to one side from source on the other.
     ///
-    /// If collection creation is pending, `wait_for` will receive the mapping UID when it completes.
-    WriteInA(WriteInA),
+    /// If collection creation is pending, the mapping UID will be received via a wait handle.
+    Write(WriteItem),
 
-    /// Write item to storage B from source in A.
-    ///
-    /// If collection creation is pending, `wait_for` will receive the mapping UID when it completes.
-    WriteInB(WriteInB),
-
-    /// Delete item from storage A.
-    DeleteA(DeleteA),
-
-    /// Delete item from storage B.
-    DeleteB(DeleteB),
+    /// Delete item from one side.
+    Delete(DeleteItem),
 
     /// Only update status database (no storage operations).
     StatusOnly(StatusOnly),
@@ -289,8 +254,7 @@ impl ItemOp {
     #[must_use]
     pub fn wait_handle(&self) -> Option<&WaitHandle> {
         match self {
-            ItemOp::WriteInA(inner) => inner.mapping_uid.wait_handle(),
-            ItemOp::WriteInB(inner) => inner.mapping_uid.wait_handle(),
+            ItemOp::Write(inner) => inner.mapping_uid.wait_handle(),
             ItemOp::StatusOnly(inner) => inner.mapping_uid.wait_handle(),
             _ => None,
         }
@@ -300,10 +264,8 @@ impl ItemOp {
     #[must_use]
     pub fn uid(&self) -> Option<&str> {
         match self {
-            ItemOp::WriteInA(inner) => Some(&inner.source_b.state.uid),
-            ItemOp::WriteInB(inner) => Some(&inner.source_a.state.uid),
-            ItemOp::DeleteA(inner) => Some(&inner.uid),
-            ItemOp::DeleteB(inner) => Some(&inner.uid),
+            ItemOp::Write(inner) => Some(&inner.source.state.uid),
+            ItemOp::Delete(inner) => Some(&inner.uid),
             ItemOp::StatusOnly(inner) => match &inner.action {
                 StatusAction::Insert { uid, .. } | StatusAction::Clear { uid } => Some(uid),
                 StatusAction::Update { .. } => None,
@@ -316,10 +278,8 @@ impl ItemOp {
     #[must_use]
     pub fn mapping_uid(&self) -> MappingUidSource {
         match self {
-            ItemOp::WriteInA(inner) => inner.mapping_uid.clone(),
-            ItemOp::WriteInB(inner) => inner.mapping_uid.clone(),
-            ItemOp::DeleteA(inner) => inner.mapping_uid.clone(),
-            ItemOp::DeleteB(inner) => inner.mapping_uid.clone(),
+            ItemOp::Write(inner) => inner.mapping_uid.clone(),
+            ItemOp::Delete(inner) => inner.mapping_uid.clone(),
             ItemOp::StatusOnly(inner) => inner.mapping_uid.clone(),
             ItemOp::Conflict { mapping_uid, .. } => mapping_uid.clone(),
         }
@@ -417,31 +377,21 @@ impl std::fmt::Display for CollectionOp {
 impl std::fmt::Display for ItemOp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ItemOp::WriteInA(inner) => match &inner.mode {
-                WriteMode::CreateNew { .. } | WriteMode::CreateRefresh { .. } => {
-                    write!(f, "write to a (create new)")
+            ItemOp::Write(inner) => {
+                let side = inner.target_side;
+                match &inner.mode {
+                    WriteMode::CreateNew { .. } | WriteMode::CreateRefresh { .. } => {
+                        write!(f, "write to {side} (create new)")
+                    }
+                    WriteMode::UpdateNew { .. }
+                    | WriteMode::UpdateExisting { .. }
+                    | WriteMode::UpdateForce { .. } => {
+                        write!(f, "write to {side} (update existing)")
+                    }
                 }
-                WriteMode::UpdateNew { .. }
-                | WriteMode::UpdateExisting { .. }
-                | WriteMode::UpdateForce { .. } => {
-                    write!(f, "write to a (update existing)")
-                }
-            },
-            ItemOp::WriteInB(inner) => match &inner.mode {
-                WriteMode::CreateNew { .. } | WriteMode::CreateRefresh { .. } => {
-                    write!(f, "write to b (create new)")
-                }
-                WriteMode::UpdateNew { .. }
-                | WriteMode::UpdateExisting { .. }
-                | WriteMode::UpdateForce { .. } => {
-                    write!(f, "write to b (update existing)")
-                }
-            },
-            ItemOp::DeleteA(_) => {
-                write!(f, "delete from a")
             }
-            ItemOp::DeleteB(_) => {
-                write!(f, "delete from b")
+            ItemOp::Delete(inner) => {
+                write!(f, "delete from {}", inner.side)
             }
             ItemOp::StatusOnly(_) => {
                 write!(f, "status only")
