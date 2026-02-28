@@ -11,12 +11,10 @@ use http::{Request, Response, StatusCode, Uri};
 use hyper::body::Incoming;
 use libdav::{
     CalDavClient,
-    caldav::{
-        CheckCalDavSupport, CreateCalendar, FindCalendarHomeSet, FindCalendars,
-        GetCalendarResources,
-    },
+    caldav::{CreateCalendar, FindCalendarHomeSet, FindCalendars, GetCalendarResources},
     dav::{
-        Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty, mime_types,
+        CheckSupport, Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty,
+        mime_types,
     },
 };
 use tower::Service;
@@ -134,7 +132,7 @@ where
 
     async fn check(&self) -> Result<()> {
         self.client
-            .request(CheckCalDavSupport::new(&self.client.base_url))
+            .request(CheckSupport::caldav(&self.client.base_url))
             .await
             .map_err(|e| ErrorKind::Uncategorised.error(e))
     }

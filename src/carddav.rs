@@ -12,11 +12,11 @@ use hyper::body::Incoming;
 use libdav::{
     CardDavClient,
     carddav::{
-        CheckCardDavSupport, CreateAddressBook, FindAddressBookHomeSet, FindAddressBooks,
-        GetAddressBookResources,
+        CreateAddressBook, FindAddressBookHomeSet, FindAddressBooks, GetAddressBookResources,
     },
     dav::{
-        Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty, mime_types,
+        CheckSupport, Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty,
+        mime_types,
     },
 };
 use tower::Service;
@@ -134,7 +134,7 @@ where
 
     async fn check(&self) -> Result<()> {
         self.client
-            .request(CheckCardDavSupport::new(&self.client.base_url))
+            .request(CheckSupport::carddav(&self.client.base_url))
             .await
             .map_err(|e| ErrorKind::Uncategorised.error(e))
     }
