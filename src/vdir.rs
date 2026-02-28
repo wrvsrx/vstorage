@@ -34,10 +34,7 @@ use tokio::{
 use crate::{
     CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
     atomic::AtomicFile,
-    base::{
-        Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Property,
-        Storage,
-    },
+    base::{Collection, CreateItemOptions, FetchedItem, Item, ItemVersion, Property, Storage},
     disco::{DiscoveredCollection, Discovery},
     watch::StorageMonitor,
 };
@@ -341,20 +338,6 @@ impl Storage for VdirStorage {
 
     fn href_for_collection_id(&self, id: &CollectionId) -> Result<Href> {
         Ok(id.to_string())
-    }
-
-    async fn list_properties(&self, collection_href: &str) -> Result<Vec<FetchedProperty>> {
-        let mut props = Vec::<FetchedProperty>::new();
-        for property in Property::known_properties(self.kind) {
-            let prop_value = self.get_property(collection_href, *property).await?;
-            if let Some(value) = prop_value {
-                props.push(FetchedProperty {
-                    property: *property,
-                    value,
-                });
-            }
-        }
-        Ok(props)
     }
 
     /// Monitor the storage for changes.
