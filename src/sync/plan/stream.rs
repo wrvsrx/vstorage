@@ -12,7 +12,7 @@ use crate::sync::{
     analysis::ResolvedMapping,
     conflict::ConflictResolver,
     declare::StoragePair,
-    operation::{ItemOp, Operation, PropertyOp},
+    operation::{ItemOp, Operation, PropertyOp, PropertyOpKind},
     status::{MappingUid, StatusDatabase},
 };
 
@@ -95,10 +95,9 @@ where
                         Ok(uid) => Ok(Operation::Item(resolver.resolve_item(info, uid))),
                         Err(err) => Err(PlanError::from(err)),
                     },
-                    Operation::Property(PropertyOp::PropertyConflict {
+                    Operation::Property(PropertyOp {
+                        kind: PropertyOpKind::Conflict { value_a, value_b },
                         property,
-                        value_a,
-                        value_b,
                         mapping,
                         mapping_uid,
                         ..

@@ -47,7 +47,10 @@ impl Operation {
         matches!(
             self,
             Operation::Item(ItemOp::Conflict { .. })
-                | Operation::Property(PropertyOp::PropertyConflict { .. })
+                | Operation::Property(PropertyOp {
+                    kind: PropertyOpKind::Conflict { .. },
+                    ..
+                })
         )
     }
 }
@@ -288,57 +291,32 @@ impl ItemOp {
 
 /// Property-level synchronisation operation.
 #[derive(Debug, Clone)]
-pub enum PropertyOp {
+pub struct PropertyOp {
+    pub property: Property,
+    pub mapping: Arc<ResolvedMapping>,
+    pub mapping_uid: MappingUidSource,
+    /// Optional handle to signal collection deletion barrier when this operation completes.
+    pub deletion_completion: Option<DeletionCompletionHandle>,
+    pub kind: PropertyOpKind,
+}
+
+/// The specific kind of property operation.
+#[derive(Debug, Clone)]
+pub enum PropertyOpKind {
     /// Write property to one side.
-    Write {
-        property: Property,
-        value: String,
-        side: Side,
-        mapping: Arc<ResolvedMapping>,
-        mapping_uid: MappingUidSource,
-        /// Optional handle to signal collection deletion barrier when this operation completes.
-        deletion_completion: Option<DeletionCompletionHandle>,
-    },
+    Write { value: String, side: Side },
 
     /// Delete property from one side.
-    Delete {
-        property: Property,
-        side: Side,
-        mapping: Arc<ResolvedMapping>,
-        mapping_uid: MappingUidSource,
-        /// Optional handle to signal collection deletion barrier when this operation completes.
-        deletion_completion: Option<DeletionCompletionHandle>,
-    },
+    Delete { side: Side },
 
     /// Clear property from status database.
-    ClearStatus {
-        property: Property,
-        mapping: Arc<ResolvedMapping>,
-        mapping_uid: MappingUidSource,
-        /// Optional handle to signal collection deletion barrier when this operation completes.
-        deletion_completion: Option<DeletionCompletionHandle>,
-    },
+    ClearStatus,
 
     /// Update property in status database.
-    UpdateStatus {
-        property: Property,
-        value: String,
-        mapping: Arc<ResolvedMapping>,
-        mapping_uid: MappingUidSource,
-        /// Optional handle to signal collection deletion barrier when this operation completes.
-        deletion_completion: Option<DeletionCompletionHandle>,
-    },
+    UpdateStatus { value: String },
 
     /// Property has conflicting values.
-    PropertyConflict {
-        property: Property,
-        value_a: String,
-        value_b: String,
-        mapping: Arc<ResolvedMapping>,
-        mapping_uid: MappingUidSource,
-        /// Optional handle to signal collection deletion barrier when this operation completes.
-        deletion_completion: Option<DeletionCompletionHandle>,
-    },
+    Conflict { value_a: String, value_b: String },
 }
 
 impl std::fmt::Display for CollectionOp {
@@ -405,38 +383,22 @@ impl std::fmt::Display for ItemOp {
 
 impl std::fmt::Display for PropertyOp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            PropertyOp::Write { value, side, .. } => {
+        match &self.kind {
+            PropertyOpKind::Write { value, side } => {
                 write!(f, "write to {side} (value: {value:?})")
             }
-            PropertyOp::Delete { side, .. } => {
+            PropertyOpKind::Delete { side } => {
                 write!(f, "delete from {side}")
             }
-            PropertyOp::ClearStatus { .. } => {
+            PropertyOpKind::ClearStatus => {
                 write!(f, "clear from status")
             }
-            PropertyOp::UpdateStatus { value, .. } => {
+            PropertyOpKind::UpdateStatus { value } => {
                 write!(f, "update in status (value: {value:?})")
             }
-            PropertyOp::PropertyConflict {
-                value_a, value_b, ..
-            } => {
+            PropertyOpKind::Conflict { value_a, value_b } => {
                 write!(f, "conflict (a: {value_a:?}, b: {value_b:?})")
             }
-        }
-    }
-}
-
-impl PropertyOp {
-    /// Return the property for this operation.
-    #[must_use]
-    pub fn property(&self) -> &Property {
-        match self {
-            PropertyOp::Write { property, .. }
-            | PropertyOp::Delete { property, .. }
-            | PropertyOp::ClearStatus { property, .. }
-            | PropertyOp::UpdateStatus { property, .. }
-            | PropertyOp::PropertyConflict { property, .. } => property,
         }
     }
 }

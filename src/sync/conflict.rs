@@ -11,7 +11,7 @@ use crate::{
     property::Property,
     sync::{
         analysis::{ItemWithData, ResolvedMapping},
-        operation::{ItemOp, MappingUidSource, PropertyOp, WriteItem, WriteMode},
+        operation::{ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, WriteItem, WriteMode},
         status::{MappingUid, Side, StatusVersions},
     },
 };
@@ -82,13 +82,15 @@ impl ConflictResolver for KeepAResolver {
         mapping: Arc<ResolvedMapping>,
         mapping_uid: MappingUid,
     ) -> PropertyOp {
-        PropertyOp::Write {
+        PropertyOp {
             property,
-            value: value_a,
-            side: Side::B,
             mapping,
             mapping_uid: MappingUidSource::Immediate(mapping_uid),
             deletion_completion: None,
+            kind: PropertyOpKind::Write {
+                value: value_a,
+                side: Side::B,
+            },
         }
     }
 }
@@ -125,13 +127,15 @@ impl ConflictResolver for KeepBResolver {
         mapping: Arc<ResolvedMapping>,
         mapping_uid: MappingUid,
     ) -> PropertyOp {
-        PropertyOp::Write {
+        PropertyOp {
             property,
-            value: value_b,
-            side: Side::A,
             mapping,
             mapping_uid: MappingUidSource::Immediate(mapping_uid),
             deletion_completion: None,
+            kind: PropertyOpKind::Write {
+                value: value_b,
+                side: Side::A,
+            },
         }
     }
 }

@@ -12,7 +12,8 @@ use super::{
         ResolvedMapping, SideState, StatusAction,
     },
     operation::{
-        DeleteItem, ItemOp, MappingUidSource, PropertyOp, StatusOnly, WriteItem, WriteMode,
+        DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, WriteItem,
+        WriteMode,
     },
     ordering::{DeletionBarrier, DeletionCompletionHandle},
     status::{MappingUid, Side},
@@ -54,34 +55,23 @@ impl Mode for OneWaySync {
         on_complete: Option<&DeletionBarrier>,
     ) -> Option<PropertyOp> {
         let deletion_completion = on_complete.map(DeletionBarrier::completion_handle);
+        let mapping = mapping.clone();
+        let mapping_uid = MappingUidSource::Immediate(mapping_uid);
 
-        match change {
-            PropertyChange::OnNeither { property, .. } => Some(PropertyOp::ClearStatus {
-                property,
-                mapping: mapping.clone(),
-                mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                deletion_completion,
-            }),
-
+        let (property, kind) = match change {
+            PropertyChange::OnNeither { property, .. } => (property, PropertyOpKind::ClearStatus),
             PropertyChange::OnlyA {
                 property, value_a, ..
-            } => Some(PropertyOp::Write {
+            } => (
                 property,
-                value: value_a,
-                side: Side::B,
-                mapping: mapping.clone(),
-                mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                deletion_completion,
-            }),
-
-            PropertyChange::OnlyB { property, .. } => Some(PropertyOp::Delete {
-                property,
-                side: Side::B,
-                mapping: mapping.clone(),
-                mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                deletion_completion,
-            }),
-
+                PropertyOpKind::Write {
+                    value: value_a,
+                    side: Side::B,
+                },
+            ),
+            PropertyChange::OnlyB { property, .. } => {
+                (property, PropertyOpKind::Delete { side: Side::B })
+            }
             PropertyChange::OnBoth {
                 property,
                 value_a,
@@ -89,28 +79,34 @@ impl Mode for OneWaySync {
                 previous,
             } => {
                 if value_a == value_b {
-                    match previous {
+                    return match previous {
                         Some(prev) if prev == value_a => None, // No change needed
-                        _ => Some(PropertyOp::UpdateStatus {
+                        _ => Some(PropertyOp {
                             property,
-                            value: value_a,
-                            mapping: mapping.clone(),
-                            mapping_uid: MappingUidSource::Immediate(mapping_uid),
+                            mapping,
+                            mapping_uid,
                             deletion_completion,
+                            kind: PropertyOpKind::UpdateStatus { value: value_a },
                         }),
-                    }
-                } else {
-                    Some(PropertyOp::Write {
-                        property,
+                    };
+                }
+                (
+                    property,
+                    PropertyOpKind::Write {
                         value: value_a,
                         side: Side::B,
-                        mapping: mapping.clone(),
-                        mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                        deletion_completion,
-                    })
-                }
+                    },
+                )
             }
-        }
+        };
+
+        Some(PropertyOp {
+            property,
+            mapping,
+            mapping_uid,
+            deletion_completion,
+            kind,
+        })
     }
 }
 

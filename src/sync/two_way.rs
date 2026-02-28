@@ -18,7 +18,8 @@ use super::{
     },
     conflict::ConflictInfo,
     operation::{
-        DeleteItem, ItemOp, MappingUidSource, PropertyOp, StatusOnly, WriteItem, WriteMode,
+        DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, WriteItem,
+        WriteMode,
     },
     ordering::{DeletionBarrier, DeletionCompletionHandle},
     status::{MappingUid, Side},
@@ -52,7 +53,6 @@ impl Mode for TwoWaySync {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     fn decide_property_action(
         &self,
         change: PropertyChange,
@@ -61,60 +61,43 @@ impl Mode for TwoWaySync {
         on_complete: Option<&DeletionBarrier>,
     ) -> Option<PropertyOp> {
         let deletion_completion = on_complete.map(DeletionBarrier::completion_handle);
+        let mapping = mapping.clone();
+        let mapping_uid = MappingUidSource::Immediate(mapping_uid);
 
-        match change {
-            PropertyChange::OnNeither { property, .. } => Some(PropertyOp::ClearStatus {
-                property,
-                mapping: mapping.clone(),
-                mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                deletion_completion,
-            }),
+        let (property, kind) = match change {
+            PropertyChange::OnNeither { property, .. } => (property, PropertyOpKind::ClearStatus),
             PropertyChange::OnlyA {
                 property,
                 value_a,
                 previous: None,
-            } => Some(PropertyOp::Write {
+            } => (
                 property,
-                value: value_a,
-                side: Side::B,
-                mapping: mapping.clone(),
-                mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                deletion_completion,
-            }),
+                PropertyOpKind::Write {
+                    value: value_a,
+                    side: Side::B,
+                },
+            ),
             PropertyChange::OnlyA {
                 property,
                 previous: Some(_),
                 ..
-            } => Some(PropertyOp::Delete {
-                property,
-                side: Side::A,
-                mapping: mapping.clone(),
-                mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                deletion_completion,
-            }),
+            } => (property, PropertyOpKind::Delete { side: Side::A }),
             PropertyChange::OnlyB {
                 property,
                 value_b,
                 previous: None,
-            } => Some(PropertyOp::Write {
+            } => (
                 property,
-                value: value_b,
-                side: Side::A,
-                mapping: mapping.clone(),
-                mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                deletion_completion,
-            }),
+                PropertyOpKind::Write {
+                    value: value_b,
+                    side: Side::A,
+                },
+            ),
             PropertyChange::OnlyB {
                 property,
                 previous: Some(_),
                 ..
-            } => Some(PropertyOp::Delete {
-                property,
-                side: Side::B,
-                mapping: mapping.clone(),
-                mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                deletion_completion,
-            }),
+            } => (property, PropertyOpKind::Delete { side: Side::B }),
             PropertyChange::OnBoth {
                 property,
                 value_a,
@@ -124,65 +107,51 @@ impl Mode for TwoWaySync {
                 if value_a == value_b {
                     return match previous {
                         Some(prev) if prev == value_a => None, // No change
-                        _ => Some(PropertyOp::UpdateStatus {
+                        _ => Some(PropertyOp {
                             property,
-                            value: value_a,
-                            mapping: mapping.clone(),
-                            mapping_uid: MappingUidSource::Immediate(mapping_uid),
+                            mapping,
+                            mapping_uid,
                             deletion_completion,
+                            kind: PropertyOpKind::UpdateStatus { value: value_a },
                         }),
                     };
                 }
                 // Different values.
-
-                match previous {
+                let kind = match previous {
                     None => {
                         // New property, both sides set it differently.
-                        Some(PropertyOp::PropertyConflict {
-                            property,
-                            value_a,
-                            value_b,
-                            mapping: mapping.clone(),
-                            mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                            deletion_completion,
-                        })
+                        PropertyOpKind::Conflict { value_a, value_b }
                     }
                     Some(prev) if prev == value_a => {
                         // A unchanged, B changed.
-                        Some(PropertyOp::Write {
-                            property,
+                        PropertyOpKind::Write {
                             value: value_b,
                             side: Side::A,
-                            mapping: mapping.clone(),
-                            mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                            deletion_completion,
-                        })
+                        }
                     }
                     Some(prev) if prev == value_b => {
                         // B unchanged, A changed.
-                        Some(PropertyOp::Write {
-                            property,
+                        PropertyOpKind::Write {
                             value: value_a,
                             side: Side::B,
-                            mapping: mapping.clone(),
-                            mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                            deletion_completion,
-                        })
+                        }
                     }
                     Some(_) => {
                         // Both changed.
-                        Some(PropertyOp::PropertyConflict {
-                            property,
-                            value_a,
-                            value_b,
-                            mapping: mapping.clone(),
-                            mapping_uid: MappingUidSource::Immediate(mapping_uid),
-                            deletion_completion,
-                        })
+                        PropertyOpKind::Conflict { value_a, value_b }
                     }
-                }
+                };
+                (property, kind)
             }
-        }
+        };
+
+        Some(PropertyOp {
+            property,
+            mapping,
+            mapping_uid,
+            deletion_completion,
+            kind,
+        })
     }
 }
 

@@ -22,7 +22,7 @@ use crate::{
 use super::{
     analysis::{ResolvedMapping, StatusAction},
     error::SyncError,
-    operation::{CollectionOp, ItemOp, Operation, PropertyOp},
+    operation::{CollectionOp, ItemOp, Operation, PropertyOp, PropertyOpKind},
     plan::PlanError,
     status::{MappingUid, Side, StatusDatabase, StatusError},
 };
@@ -335,7 +335,6 @@ impl Executor {
     /// # Errors
     ///
     /// Returns `Err(_)` if a fatal error occurred when interacting with the status database.
-    #[allow(clippy::too_many_lines)]
     async fn execute_property_op(
         &self,
         mut op: PropertyOp,
@@ -343,125 +342,72 @@ impl Executor {
         storage_b: &dyn Storage,
         status: &StatusDatabase,
     ) -> Result<(), StatusError> {
-        let _deletion_completion = match &mut op {
-            PropertyOp::Write {
-                deletion_completion,
-                ..
-            }
-            | PropertyOp::Delete {
-                deletion_completion,
-                ..
-            }
-            | PropertyOp::ClearStatus {
-                deletion_completion,
-                ..
-            }
-            | PropertyOp::UpdateStatus {
-                deletion_completion,
-                ..
-            }
-            | PropertyOp::PropertyConflict {
-                deletion_completion,
-                ..
-            } => deletion_completion.take(),
-        };
+        // Automatically dropped at the end of this function, signalling completion even on error.
+        let _deletion_completion = op.deletion_completion.take();
 
-        // Note: _deletion_completion will be automatically dropped at the end of this function,
-        // signaling completion even on error.
-        match &op {
-            PropertyOp::Write {
-                property,
-                value,
-                side,
-                mapping,
-                mapping_uid,
-                ..
-            } => {
-                let href_a = mapping.a().href();
-                let href_b = mapping.b().href();
+        let href_a = op.mapping.a().href();
+        let href_b = op.mapping.b().href();
+
+        match &op.kind {
+            PropertyOpKind::Write { value, side } => {
                 let (storage, href) = match side {
                     Side::A => (storage_a, href_a),
                     Side::B => (storage_b, href_b),
                 };
-                if let Err(err) = storage.set_property(href, *property, value).await {
+                if let Err(err) = storage.set_property(href, op.property, value).await {
                     (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
-                    Ok(())
-                } else {
-                    let mapping_uid = match mapping_uid.clone().resolve().await {
-                        Ok(uid) => uid,
-                        Err(err) => {
-                            (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
-                            return Ok(());
-                        }
-                    };
-                    status.set_property(mapping_uid, href_a, href_b, property.name(), value)
+                    return Ok(());
                 }
-            }
-            PropertyOp::Delete {
-                property,
-                side,
-                mapping,
-                mapping_uid,
-                ..
-            } => {
-                let href_a = mapping.a().href();
-                let href_b = mapping.b().href();
-                let (storage, href) = match side {
-                    Side::A => (storage_a, href_a),
-                    Side::B => (storage_b, href_b),
-                };
-                if let Err(err) = storage.unset_property(href, *property).await {
-                    (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
-                    Ok(())
-                } else {
-                    let mapping_uid = match mapping_uid.clone().resolve().await {
-                        Ok(uid) => uid,
-                        Err(err) => {
-                            (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
-                            return Ok(());
-                        }
-                    };
-                    status.delete_property(mapping_uid, href_a, href_b, property.name())
-                }
-            }
-            PropertyOp::ClearStatus {
-                property,
-                mapping,
-                mapping_uid,
-                ..
-            } => {
-                let href_a = mapping.a().href();
-                let href_b = mapping.b().href();
-                let mapping_uid = match mapping_uid.clone().resolve().await {
+                let mapping_uid = match op.mapping_uid.clone().resolve().await {
                     Ok(uid) => uid,
                     Err(err) => {
                         (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
                         return Ok(());
                     }
                 };
-                status.delete_property(mapping_uid, href_a, href_b, property.name())
+                status.set_property(mapping_uid, href_a, href_b, op.property.name(), value)
             }
-            PropertyOp::UpdateStatus {
-                property,
-                value,
-                mapping,
-                mapping_uid,
-                ..
-            } => {
-                let href_a = mapping.a().href();
-                let href_b = mapping.b().href();
-                let mapping_uid = match mapping_uid.clone().resolve().await {
+            PropertyOpKind::Delete { side } => {
+                let (storage, href) = match side {
+                    Side::A => (storage_a, href_a),
+                    Side::B => (storage_b, href_b),
+                };
+                if let Err(err) = storage.unset_property(href, op.property).await {
+                    (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
+                    return Ok(());
+                }
+                let mapping_uid = match op.mapping_uid.clone().resolve().await {
                     Ok(uid) => uid,
                     Err(err) => {
                         (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
                         return Ok(());
                     }
                 };
-                status.set_property(mapping_uid, href_a, href_b, property.name(), value)
+                status.delete_property(mapping_uid, href_a, href_b, op.property.name())
             }
-            PropertyOp::PropertyConflict { property, .. } => {
+            PropertyOpKind::ClearStatus => {
+                let mapping_uid = match op.mapping_uid.clone().resolve().await {
+                    Ok(uid) => uid,
+                    Err(err) => {
+                        (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
+                        return Ok(());
+                    }
+                };
+                status.delete_property(mapping_uid, href_a, href_b, op.property.name())
+            }
+            PropertyOpKind::UpdateStatus { value } => {
+                let mapping_uid = match op.mapping_uid.clone().resolve().await {
+                    Ok(uid) => uid,
+                    Err(err) => {
+                        (self.on_error)(SyncError::new(Operation::Property(op), err.into()));
+                        return Ok(());
+                    }
+                };
+                status.set_property(mapping_uid, href_a, href_b, op.property.name(), value)
+            }
+            PropertyOpKind::Conflict { .. } => {
                 // TODO: should call on_error
-                error!("Conflict for property {}. Skipping.", property.name());
+                error!("Conflict for property {}. Skipping.", op.property.name());
                 Ok(())
             }
         }
