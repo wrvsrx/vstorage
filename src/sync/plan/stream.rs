@@ -38,7 +38,7 @@ impl PlanStreamState {
         loop {
             if let Some(ref mut collection) = self.current_collection {
                 if let Some(result) = collection
-                    .generate_next_operation(&self.pair, self.status.as_deref())
+                    .next_operation(&self.pair, self.status.as_deref())
                     .await
                 {
                     return Some((result, self));
