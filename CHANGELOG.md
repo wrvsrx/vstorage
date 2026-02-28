@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.6.1
+
+- Implement `std::fmt::Display` for `Property`, and condense output of the same
+  trait for `Operation` types.
+
 ## v0.6.0
 
 - Implement experimental incremental updates for JMAP, and scaffold for
