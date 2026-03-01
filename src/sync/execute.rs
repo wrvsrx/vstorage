@@ -466,54 +466,39 @@ impl Executor {
 
         let source_ver = data.source.to_item_ver();
 
-        // Storage write, with status write afterwards.
+        // Resolve mapping_uid before the storage write. For inserts, this also
+        // serves as a wait barrier for deferred UIDs (collection being created).
+        let mapping_uid = match data.mapping_uid.clone().resolve().await {
+            Ok(uid) => uid,
+            Err(err) => {
+                (self.on_error)(SyncError::new(Operation::Item(data.into()), err.into()));
+                return Ok(());
+            }
+        };
+
+        // Storage write.
+        let op = Operation::Item(data.clone().into());
+        let target_ver = match data.storage_write {
+            StorageWrite::Create { ref collection } => {
+                self.create_item(target_storage, collection, &item_data, op)
+                    .await
+            }
+            StorageWrite::Update { ref target } => self
+                .update_item(target_storage, &target.href, &target.etag, &item_data, op)
+                .await
+                .map(|etag| ItemVersion::new(target.href.clone(), etag)),
+        };
+        let Some(target_ver) = target_ver else {
+            return Ok(());
+        };
+
+        // Status write.
+        let (a, b) = ordered_versions(data.target_side, &target_ver, &source_ver);
         match data.status_write {
             StatusWrite::Insert => {
-                // Resolve mapping_uid before the storage write. Also serves
-                // as wait barrier for deferred UIDs (collection being created).
-                let mapping_uid = match data.mapping_uid.clone().resolve().await {
-                    Ok(uid) => uid,
-                    Err(err) => {
-                        (self.on_error)(SyncError::new(Operation::Item(data.into()), err.into()));
-                        return Ok(());
-                    }
-                };
-
-                let op = Operation::Item(data.clone().into());
-                let target_ver = match data.storage_write {
-                    StorageWrite::Create { ref collection } => {
-                        self.create_item(target_storage, collection, &item_data, op)
-                            .await
-                    }
-                    StorageWrite::Update { ref target } => self
-                        .update_item(target_storage, &target.href, &target.etag, &item_data, op)
-                        .await
-                        .map(|etag| ItemVersion::new(target.href.clone(), etag)),
-                };
-                let Some(target_ver) = target_ver else {
-                    return Ok(());
-                };
-
-                let (a, b) = ordered_versions(data.target_side, &target_ver, &source_ver);
                 status.insert_item(mapping_uid, &item_data.ident(), &item_data.hash(), a, b)
             }
             StatusWrite::Update { ref old } => {
-                let op = Operation::Item(data.clone().into());
-                let target_ver = match data.storage_write {
-                    StorageWrite::Create { ref collection } => {
-                        self.create_item(target_storage, collection, &item_data, op)
-                            .await
-                    }
-                    StorageWrite::Update { ref target } => self
-                        .update_item(target_storage, &target.href, &target.etag, &item_data, op)
-                        .await
-                        .map(|etag| ItemVersion::new(target.href.clone(), etag)),
-                };
-                let Some(target_ver) = target_ver else {
-                    return Ok(());
-                };
-
-                let (a, b) = ordered_versions(data.target_side, &target_ver, &source_ver);
                 status.update_item(&item_data.hash(), &old.a, &old.b, a, b)
             }
         }
