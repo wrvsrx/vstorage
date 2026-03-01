@@ -151,6 +151,8 @@ pub enum ErrorKind {
     ReadOnly,
     /// Collection is not empty.
     CollectionNotEmpty,
+    /// The resource already exists.
+    Exists,
     /// A precondition has failed.
     ///
     /// Typically, this error is returned when attempting to operate on an item using a stale
@@ -192,6 +194,7 @@ impl ErrorKind {
             ErrorKind::InvalidInput => "input data is invalid",
             ErrorKind::ReadOnly => "the resource is read-only",
             ErrorKind::CollectionNotEmpty => "the collection is not empty",
+            ErrorKind::Exists => "resource already exists",
             ErrorKind::PreconditionFailed => "a required condition was not met",
             ErrorKind::Unavailable => "the operation is not possible on this instance",
             ErrorKind::Unsupported => "the operation is not supported",
@@ -234,6 +237,7 @@ impl From<std::io::Error> for Error {
         let kind = match value.kind() {
             std::io::ErrorKind::NotFound => ErrorKind::DoesNotExist,
             std::io::ErrorKind::PermissionDenied => ErrorKind::AccessDenied,
+            std::io::ErrorKind::AlreadyExists => ErrorKind::Exists,
             std::io::ErrorKind::InvalidInput => ErrorKind::InvalidInput,
             std::io::ErrorKind::InvalidData => ErrorKind::InvalidData,
             _ => ErrorKind::Io,

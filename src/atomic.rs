@@ -13,6 +13,7 @@ use rand::{Rng, distr::Alphanumeric, rng};
 use rustix::{
     fd::AsFd,
     fs::{AtFlags, Mode, OFlags},
+    io::Errno,
 };
 use tokio::{fs::File, io::AsyncWrite};
 
@@ -102,7 +103,13 @@ impl AtomicFile {
             &self.final_name,
             AtFlags::empty(),
         )
-        .map_err(|e| ErrorKind::Io.error(e))?;
+        .map_err(|e| {
+            if e == Errno::EXIST {
+                ErrorKind::Exists.error(e)
+            } else {
+                ErrorKind::Io.error(e)
+            }
+        })?;
         rustix::fs::unlinkat(self.dir, self.temp_name, AtFlags::empty())
             .map_err(|e| ErrorKind::Io.error(e))?;
         Ok(())

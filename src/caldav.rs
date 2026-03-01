@@ -312,7 +312,11 @@ where
         let response = self
             .client
             .request(PutResource::new(&href).create(item.as_str(), mime_types::CALENDAR))
-            .await?;
+            .await
+            .map_err(|e| match e {
+                libdav::dav::WebDavError::PreconditionFailed(p) => ErrorKind::Exists.error(p),
+                other => Error::from(other),
+            })?;
         let etag = match response.etag {
             Some(e) => e,
             // TODO: we should only perform a HEAD request here; we don't need actual data.
