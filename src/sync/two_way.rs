@@ -19,7 +19,7 @@ use super::{
     conflict::ConflictInfo,
     operation::{
         DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, StatusWrite,
-        StorageWrite, WriteItem,
+        StorageWrite, WriteItem, resource_name,
     },
     ordering::{DeletionBarrier, DeletionCompletionHandle},
     status::{MappingUid, Side},
@@ -164,26 +164,34 @@ impl TwoWaySync {
         on_complete: Option<DeletionCompletionHandle>,
     ) -> ItemOp {
         match item {
-            NewItem::OnlyA { a } => ItemOp::Write(WriteItem {
-                source: ItemSource::from(a),
-                target_side: Side::B,
-                storage_write: StorageWrite::Create {
-                    collection: mapping.b().href().clone(),
-                },
-                status_write: StatusWrite::Insert,
-                mapping_uid: mapping_uid_source,
-                on_complete,
-            }),
-            NewItem::OnlyB { b } => ItemOp::Write(WriteItem {
-                source: ItemSource::from(b),
-                target_side: Side::A,
-                storage_write: StorageWrite::Create {
-                    collection: mapping.a().href().clone(),
-                },
-                status_write: StatusWrite::Insert,
-                mapping_uid: mapping_uid_source,
-                on_complete,
-            }),
+            NewItem::OnlyA { a } => {
+                let name = resource_name(&a.state.version.href);
+                ItemOp::Write(WriteItem {
+                    source: ItemSource::from(a),
+                    target_side: Side::B,
+                    storage_write: StorageWrite::Create {
+                        collection: mapping.b().href().clone(),
+                        resource_name: Some(name),
+                    },
+                    status_write: StatusWrite::Insert,
+                    mapping_uid: mapping_uid_source,
+                    on_complete,
+                })
+            }
+            NewItem::OnlyB { b } => {
+                let name = resource_name(&b.state.version.href);
+                ItemOp::Write(WriteItem {
+                    source: ItemSource::from(b),
+                    target_side: Side::A,
+                    storage_write: StorageWrite::Create {
+                        collection: mapping.a().href().clone(),
+                        resource_name: Some(name),
+                    },
+                    status_write: StatusWrite::Insert,
+                    mapping_uid: mapping_uid_source,
+                    on_complete,
+                })
+            }
             NewItem::OnBoth { a, b } => {
                 if a.state.hash == b.state.hash {
                     ItemOp::StatusOnly(StatusOnly {
@@ -270,11 +278,13 @@ impl TwoWaySync {
                     present_side,
                     a.state().uid
                 );
+                let name = resource_name(&a.state().version.href);
                 ItemOp::Write(WriteItem {
                     source: a.into_item_source(),
                     target_side: absent_side,
                     storage_write: StorageWrite::Create {
                         collection: mapping.for_side(absent_side).href().clone(),
+                        resource_name: Some(name),
                     },
                     status_write: StatusWrite::Update { old: status.into() },
                     mapping_uid,

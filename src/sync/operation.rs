@@ -148,9 +148,17 @@ impl MappingUidSource {
 #[derive(Debug, Clone)]
 pub enum StorageWrite {
     /// Create a new item in the given collection.
-    Create { collection: Href },
+    Create {
+        collection: Href,
+        resource_name: Option<Href>,
+    },
     /// Update an existing item at the given href/etag.
     Update { target: ItemVersion },
+}
+
+/// Extract the resource name (last path component) from an href.
+pub(super) fn resource_name(href: &str) -> String {
+    href.rsplit('/').next().unwrap_or(href).to_string()
 }
 
 /// Status database operation to perform after the storage write.

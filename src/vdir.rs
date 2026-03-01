@@ -276,7 +276,7 @@ impl Storage for VdirStorage {
         opts: CreateItemOptions,
     ) -> Result<ItemVersion> {
         // No lock is used for creating a new file; races are only possible when it already exists.
-        let basename = valid_creation_filename(item, opts);
+        let basename = valid_creation_filename(item, opts, &self.extension);
 
         let filename = format!("{}.{}", basename, self.extension);
         let relpath = Utf8PathBuf::from(collection_href).join(filename);
@@ -375,13 +375,19 @@ impl VdirStorage {
     }
 }
 
-fn valid_creation_filename(item: &Item, opts: CreateItemOptions) -> String {
+/// Validate filename and return it without the expected extension.
+fn valid_creation_filename(item: &Item, opts: CreateItemOptions, extension: &str) -> String {
     if let Some(name) = opts.resource_name
         && name != "."
         && name != ".."
         && !name.is_empty()
     {
-        return name;
+        // Strip the extension if present, since the caller appends it.
+        let suffix = format!(".{extension}");
+        return match name.strip_suffix(&suffix) {
+            Some(stripped) => stripped.to_string(),
+            None => name,
+        };
     }
     let name = item
         .ident()

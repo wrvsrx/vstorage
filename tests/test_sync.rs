@@ -883,3 +883,114 @@ async fn sync_continues_after_unchanged_items() {
 
     assert!(item3_b.item.as_str().contains("Event Three MODIFIED"),);
 }
+
+/// Syncing an item from A to B retains the original filename.
+#[tokio::test]
+async fn sync_retains_filename() {
+    let path_a = tempdir().unwrap();
+    let path_b = tempdir().unwrap();
+    let storage_a = Arc::new(
+        VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
+            .build(ItemKind::Calendar),
+    );
+    let storage_b = Arc::new(
+        VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .unwrap()
+            .build(ItemKind::Calendar),
+    );
+
+    storage_a.create_collection("my-calendar").await.unwrap();
+
+    // Item filename ("custom-name.ics") differs from its UID ("my-uid-123").
+    let item = &minimal_icalendar_with_uid("my-uid-123", "Test Event")
+        .unwrap()
+        .into();
+    let opts = CreateItemOptions {
+        resource_name: Some("custom-name".to_string()),
+    };
+    storage_a
+        .create_item("my-calendar", item, opts)
+        .await
+        .unwrap();
+
+    let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_a();
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+
+    Executor::new(|err| panic!("Sync error: {err:?}"))
+        .execute_stream(storage_a, storage_b.clone(), operations, &status)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let items_b = storage_b.get_all_items("my-calendar").await.unwrap();
+    assert_eq!(items_b.len(), 1);
+    assert!(
+        items_b[0].href.ends_with("custom-name.ics"),
+        "Expected href ending with 'custom-name.ics', got: {}",
+        items_b[0].href
+    );
+}
+
+/// Syncing items with the same filename but different UIDs falls back to a
+/// default name for the colliding item, so both items end up on both sides.
+#[tokio::test]
+async fn sync_with_filename_collision() {
+    let path_a = tempdir().unwrap();
+    let path_b = tempdir().unwrap();
+    let storage_a = Arc::new(
+        VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
+            .build(ItemKind::Calendar),
+    );
+    let storage_b = Arc::new(
+        VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .unwrap()
+            .build(ItemKind::Calendar),
+    );
+
+    storage_a.create_collection("my-calendar").await.unwrap();
+    storage_b.create_collection("my-calendar").await.unwrap();
+
+    // Both sides have "custom-name.ics", but with different UIDs.
+    let item_a = &minimal_icalendar_with_uid("uid-aaa", "Event A")
+        .unwrap()
+        .into();
+    let item_b = &minimal_icalendar_with_uid("uid-bbb", "Event B")
+        .unwrap()
+        .into();
+    let opts = CreateItemOptions {
+        resource_name: Some("custom-name".to_string()),
+    };
+    storage_a
+        .create_item("my-calendar", item_a, opts.clone())
+        .await
+        .unwrap();
+    storage_b
+        .create_item("my-calendar", item_b, opts)
+        .await
+        .unwrap();
+
+    let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
+        .with_mapping(SyncedCollection::direct("my-calendar".parse().unwrap()));
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+
+    Executor::new(|err| panic!("Sync error: {err:?}"))
+        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Preferred filename collided; fallback name (based on UID) used.
+    let items_a = storage_a.get_all_items("my-calendar").await.unwrap();
+    assert_eq!(items_a.len(), 2);
+    assert!(items_a.iter().any(|i| i.item.as_str().contains("Event A")));
+    assert!(items_a.iter().any(|i| i.item.as_str().contains("Event B")));
+
+    let items_b = storage_b.get_all_items("my-calendar").await.unwrap();
+    assert_eq!(items_b.len(), 2);
+    assert!(items_b.iter().any(|i| i.item.as_str().contains("Event A")));
+    assert!(items_b.iter().any(|i| i.item.as_str().contains("Event B")));
+}

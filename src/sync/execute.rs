@@ -79,8 +79,27 @@ impl Executor {
         storage: &dyn Storage,
         collection: &Href,
         data: &crate::base::Item,
+        resource_name: Option<Href>,
         op: Operation,
     ) -> Option<ItemVersion> {
+        if let Some(name) = resource_name {
+            let opts = CreateItemOptions {
+                resource_name: Some(name),
+            };
+            match storage.create_item(collection, data, opts).await {
+                Ok(v) => return Some(v),
+                Err(e)
+                    if e.kind == crate::ErrorKind::Exists
+                        || e.kind == crate::ErrorKind::InvalidInput =>
+                {
+                    warn!("Creation with preferred name failed: {e}");
+                }
+                Err(e) => {
+                    (self.on_error)(SyncError::new(op, ExecutionError::Storage(e)));
+                    return None;
+                }
+            }
+        }
         match storage
             .create_item(collection, data, CreateItemOptions::default())
             .await
@@ -479,14 +498,17 @@ impl Executor {
         // Storage write.
         let op = Operation::Item(data.clone().into());
         let target_ver = match data.storage_write {
-            StorageWrite::Create { ref collection } => {
-                self.create_item(target_storage, collection, &item_data, op)
+            StorageWrite::Create {
+                collection,
+                resource_name,
+            } => {
+                self.create_item(target_storage, &collection, &item_data, resource_name, op)
                     .await
             }
-            StorageWrite::Update { ref target } => self
+            StorageWrite::Update { target } => self
                 .update_item(target_storage, &target.href, &target.etag, &item_data, op)
                 .await
-                .map(|etag| ItemVersion::new(target.href.clone(), etag)),
+                .map(|etag| ItemVersion::new(target.href, etag)),
         };
         let Some(target_ver) = target_ver else {
             return Ok(());

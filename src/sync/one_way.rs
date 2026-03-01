@@ -13,7 +13,7 @@ use super::{
     },
     operation::{
         DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, StatusWrite,
-        StorageWrite, WriteItem,
+        StorageWrite, WriteItem, resource_name,
     },
     ordering::{DeletionBarrier, DeletionCompletionHandle},
     status::{MappingUid, Side},
@@ -119,16 +119,20 @@ impl OneWaySync {
         on_complete: Option<DeletionCompletionHandle>,
     ) -> ItemOp {
         match item {
-            NewItem::OnlyA { a } => ItemOp::Write(WriteItem {
-                source: ItemSource::from(a),
-                target_side: Side::B,
-                storage_write: StorageWrite::Create {
-                    collection: mapping.b().href().clone(),
-                },
-                status_write: StatusWrite::Insert,
-                mapping_uid: mapping_uid_source,
-                on_complete,
-            }),
+            NewItem::OnlyA { a } => {
+                let name = resource_name(&a.state.version.href);
+                ItemOp::Write(WriteItem {
+                    source: ItemSource::from(a),
+                    target_side: Side::B,
+                    storage_write: StorageWrite::Create {
+                        collection: mapping.b().href().clone(),
+                        resource_name: Some(name),
+                    },
+                    status_write: StatusWrite::Insert,
+                    mapping_uid: mapping_uid_source,
+                    on_complete,
+                })
+            }
             NewItem::OnlyB { b } => ItemOp::Delete(DeleteItem {
                 uid: b.state.uid.clone(),
                 target: b.state.version,
@@ -183,16 +187,20 @@ impl OneWaySync {
                 mapping_uid,
                 on_complete,
             })),
-            ExistingItemPresence::OnlyA { a } => Some(ItemOp::Write(WriteItem {
-                source: a.into_item_source(),
-                target_side: Side::B,
-                storage_write: StorageWrite::Create {
-                    collection: mapping.b().href().clone(),
-                },
-                status_write: StatusWrite::Update { old: status.into() },
-                mapping_uid,
-                on_complete,
-            })),
+            ExistingItemPresence::OnlyA { a } => {
+                let name = resource_name(&a.state().version.href);
+                Some(ItemOp::Write(WriteItem {
+                    source: a.into_item_source(),
+                    target_side: Side::B,
+                    storage_write: StorageWrite::Create {
+                        collection: mapping.b().href().clone(),
+                        resource_name: Some(name),
+                    },
+                    status_write: StatusWrite::Update { old: status.into() },
+                    mapping_uid,
+                    on_complete,
+                }))
+            }
             ExistingItemPresence::OnlyB { b } => Some(ItemOp::Delete(DeleteItem {
                 uid: b.state().uid.clone(),
                 target: b.into_item_ver(),

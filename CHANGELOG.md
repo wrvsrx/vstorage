@@ -6,6 +6,7 @@
   trait for `Operation` types.
 - The `Property` type has been flattened into a single simpler type and been
   moved to the `vstorage::property` module.
+- Retain filenames when syncing between WebDAV and Vdir.
 
 ## v0.6.0
 
