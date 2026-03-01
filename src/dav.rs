@@ -196,7 +196,7 @@ fn is_valid_resource_name(name: &str) -> bool {
 }
 
 pub(crate) fn name_for_creation(collection: &str, item: &Item, opts: CreateItemOptions) -> String {
-    if let Some(name) = opts.href
+    if let Some(name) = opts.resource_name
         && is_valid_resource_name(&name)
     {
         return join_hrefs(collection, &name);

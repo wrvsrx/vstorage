@@ -376,7 +376,7 @@ impl VdirStorage {
 }
 
 fn valid_creation_filename(item: &Item, opts: CreateItemOptions) -> String {
-    if let Some(name) = opts.href
+    if let Some(name) = opts.resource_name
         && name != "."
         && name != ".."
         && !name.is_empty()

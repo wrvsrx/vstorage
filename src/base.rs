@@ -206,7 +206,7 @@ pub struct CreateItemOptions {
     /// Create the new item with resource name.
     ///
     /// Use this name as the last component in the item's path, if possible.
-    pub href: Option<Href>,
+    pub resource_name: Option<Href>,
 }
 
 /// Path to a collection (an address book or a calendar) inside a storage.

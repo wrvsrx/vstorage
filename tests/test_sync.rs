@@ -264,7 +264,7 @@ async fn sync_deletion_from_a() {
         .unwrap()
         .into();
     let opts = CreateItemOptions {
-        href: Some("hello.ics".to_string()),
+        resource_name: Some("hello.ics".to_string()),
     };
     let item_a = storage_a
         .create_item("my-calendar", item, opts.clone())
@@ -334,7 +334,7 @@ async fn sync_deletion_from_b() {
         .unwrap()
         .into();
     let opts = CreateItemOptions {
-        href: Some("hello.ics".to_string()),
+        resource_name: Some("hello.ics".to_string()),
     };
     storage_a
         .create_item("my-calendar", item, opts.clone())
