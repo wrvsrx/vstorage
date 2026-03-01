@@ -43,7 +43,7 @@ impl From<StatusError> for StreamError {
 /// At this time, an executor can only execute a plan, but in future it may be able to execute a
 /// stream of actions for keeping collections continuously in sync.
 pub struct Executor {
-    on_error: fn(SyncError),
+    on_error: Box<dyn Fn(SyncError) + Send + Sync>,
     concurrency: usize,
 }
 
@@ -56,9 +56,9 @@ impl Executor {
     ///
     /// Default concurrency is 4. Use [`with_concurrency`](Self::with_concurrency) to
     /// customize it.
-    pub fn new(on_error: fn(SyncError)) -> Executor {
+    pub fn new(on_error: impl Fn(SyncError) + Send + Sync + 'static) -> Executor {
         Executor {
-            on_error,
+            on_error: Box::new(on_error),
             concurrency: 4,
         }
     }
