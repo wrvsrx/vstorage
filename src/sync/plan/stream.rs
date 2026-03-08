@@ -68,7 +68,7 @@ impl PlanStreamState {
 
 /// Wrap a stream of operations to automatically resolve conflicts.
 ///
-/// This function takes a stream that may contain conflict operations and a conflict resolver,
+/// Takes a stream that may contain conflict operations and a conflict resolver,
 /// and returns a new stream where all conflicts have been replaced with resolved operations.
 pub fn resolve_conflicts<S, R>(
     operations: S,

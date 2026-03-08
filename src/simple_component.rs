@@ -8,8 +8,8 @@ use vparser::{ContentLine, Parser};
 
 /// A simple component model that only cares about the basic structure.
 ///
-/// This is used to split components and other simple operations. However, this
-/// is not a full parser. It won't validate much beyond `BEGIN` and `END`
+/// Usable only to split components and other simple operations. This
+/// is not a full parser and won't validate much beyond `BEGIN` and `END`
 /// properly matching. The intent of this parser is not to be validating, but
 /// to be very tolerant with inputs, so as to allow operating on somewhat
 /// invalid inputs.

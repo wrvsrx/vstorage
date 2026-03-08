@@ -63,7 +63,7 @@ where
 /// Storage backed by a JMAP server.
 ///
 /// A single storage represents a single JMAP server with a specific set of credentials.
-/// This implementation focuses on calendar support using Icalendar format.
+/// Focuses on calendar support using Icalendar format.
 ///
 /// # Caveats
 ///

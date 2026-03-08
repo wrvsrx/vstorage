@@ -13,7 +13,7 @@ use crate::{
 
 /// Collection declared either via its `href` or `collection_id`.
 ///
-/// This type represents a user-configured collection, which may or may not exist.
+/// A user-configured collection, which may or may not exist.
 #[derive(Debug, Clone)]
 pub enum CollectionDescription {
     /// Refers to a collection with a matching collection id.
@@ -69,7 +69,7 @@ pub enum SyncedCollection {
 impl SyncedCollection {
     /// Create a direct collection mapping.
     ///
-    /// This creates the simplest kind of mapping: it maps two collections with the same
+    /// Creates the simplest kind of mapping: it maps two collections with the same
     /// [`CollectionId`].
     #[must_use]
     pub fn direct(id: CollectionId) -> Self {
@@ -81,7 +81,7 @@ impl SyncedCollection {
 
 /// A pair of storage that are to be synchronised.
 ///
-/// This type merely wraps around the declaration of what shall be synchronised. It can be
+/// Merely wraps around the declaration of what shall be synchronised. It can be
 /// constructed offline and is the entry point to generate a stream of operations via
 /// [`Plan::new`](super::plan::Plan::new) and then execute them.
 ///

@@ -19,7 +19,7 @@ pub struct ResolvedMapping {
 impl ResolvedMapping {
     /// Returns the alias for this mapping.
     ///
-    /// This is only used for logging and in user interfaces.
+    /// Only used for logging and in user interfaces.
     #[must_use]
     pub fn alias(&self) -> &str {
         &self.alias

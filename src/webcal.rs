@@ -44,7 +44,7 @@ where
 {
     /// Build the storage instance.
     ///
-    /// This method is synchronous as no I/O operations are required.
+    /// Synchronous as no I/O operations are required.
     #[must_use]
     pub fn build(self) -> WebCalStorage<C> {
         WebCalStorage {

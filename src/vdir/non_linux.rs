@@ -17,7 +17,7 @@ use super::VdirStorage;
 ///
 /// # Quirks
 ///
-/// This implementation does not use any in-kernel API, and simply polls every `interval`,
+/// Does not use any in-kernel API, and simply polls every `interval`,
 /// returning an [`Event::General`], which indicates that the entire storage must be re-scanned.
 ///
 /// [general]: [crate::watch::Event::General]

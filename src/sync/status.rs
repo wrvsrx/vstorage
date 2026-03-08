@@ -19,7 +19,7 @@ pub enum StatusError {
     Sqlite(#[from] sqlite::Error),
     /// An update query did not affect any rows.
     ///
-    /// This usually indicates a programming error.
+    /// Usually indicates a programming error.
     #[error("UPDATE did no affect any rows")]
     NoUpdate,
     /// Could not create parent directories for the status database.
@@ -27,7 +27,7 @@ pub enum StatusError {
     ParentDirs(#[source] std::io::Error),
     /// Database returned a hash that is not valid.
     ///
-    /// This indicates either data corruption, or a programming error.
+    /// Indicates either data corruption, or a programming error.
     #[error("Status DB contained an invalid hash")]
     InvalidHash(#[from] ItemHashError),
 }
@@ -142,7 +142,7 @@ pub(super) struct PropertyStatus {
 
 /// A unique ID used for a mapping between two collections.
 ///
-/// This is an opaque identifier, and can only be obtained from a status database.
+/// An opaque identifier, and can only be obtained from a status database.
 #[derive(Clone, Debug, PartialEq, Copy)]
 pub struct MappingUid(i64);
 
@@ -200,7 +200,7 @@ impl StatusDatabase {
         Ok(db)
     }
 
-    /// This function is idempotent and safe to call more than once.
+    /// Idempotent and safe to call more than once.
     ///
     /// In case of interruption during the first initialisation, later attempts will finalise
     /// creating tables and indexes.

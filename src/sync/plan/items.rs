@@ -32,7 +32,7 @@ pub(crate) struct ItemsForCollectionResult {
 
 /// Returns the state of all items for a collection as [`SideState`].
 ///
-/// This loads item state from storage, using the status database to optimize fetching
+/// Loads item state from storage, using the status database to optimize fetching
 /// by skipping items that haven't changed according to their etags.
 ///
 /// For unchanged items (etag matches status), `data` shall be `None`.

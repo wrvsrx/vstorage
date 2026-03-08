@@ -10,8 +10,8 @@ use super::{execute::ExecutionError, operation::Operation};
 
 /// An error synchronising two items between storages.
 ///
-/// This error contains details on a non-fatal error that occurred during synchronisation. It
-/// contains enough data to provide a meaningful description of what has gone wrong.
+/// Details on a non-fatal error that occurred during synchronisation. This contains
+/// enough data to provide a meaningful description of what has gone wrong.
 ///
 /// Use the [`std::fmt::Display`] implementation for a quick description.
 #[derive(Debug)]

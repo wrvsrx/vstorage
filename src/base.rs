@@ -214,7 +214,7 @@ pub struct CreateItemOptions {
 /// Collections contain zero or more items (e.g.: an address book contains events). Each item is
 /// addressed by its own [`Href`].
 ///
-/// This type wraps around the `href` for a collection on a given storage. The same `Collection`
+/// Wraps around the `href` for a collection on a given storage. The same `Collection`
 /// instance should not be shared across different storages.
 #[derive(Debug)]
 pub struct Collection {
@@ -281,7 +281,7 @@ pub struct CollectionChanges {
 ///
 /// The inner data is either a `VCALENDAR` or `VCARD`.
 ///
-/// This type defines how to extract the basic information that is required to synchronise
+/// Defines how to extract the basic information that is required to synchronise
 /// storages. It is not a fully validating parser for icalendar or vcard; it is a permissive
 /// implementation with the sole purpose of extracting a UID.
 ///
@@ -322,7 +322,7 @@ impl Item {
     /// The output of the function shall remain the same across different versions, platforms and
     /// architectures.
     ///
-    /// This value is used as a fallback when a storage backend doesn't provide [`Etag`] values, or
+    /// Used as a fallback when a storage backend doesn't provide [`Etag`] values, or
     /// when an item's [`Item::uid`] returns `None`.
     #[must_use]
     pub fn hash(&self) -> ItemHash {

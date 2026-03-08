@@ -64,7 +64,7 @@ where
 
     /// Build the storage instance.
     ///
-    /// This method performs discovery operations to find the principal and address book home set.
+    /// Performs discovery operations to find the principal and address book home set.
     ///
     /// # Errors
     ///
@@ -179,13 +179,13 @@ where
 
     /// Deletes a carddav collection.
     ///
-    /// This method does multiple network calls to ensure that the collection is empty. If the
-    /// server property supports `Etag` (it MUST as per the spec), this method guarantees that the
+    /// Performs multiple network calls to ensure that the collection is empty. If the
+    /// server supports `Etag` (it MUST as per the spec), this method guarantees that the
     /// collection is empty when deleting it.
     ///
-    /// If the server is not compliant and does not support Etags, possible race conditions could
-    /// occur and if contacts components are added to the collection concurrently, they may be
-    /// deleted.
+    /// If the server does not support Etags on collections, possible race conditions
+    /// could occur and if address book components are added to the collection at the same
+    /// time, they may be deleted.
     async fn delete_collection(&self, href: &str) -> Result<()> {
         let mut results = self
             .client

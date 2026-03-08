@@ -38,8 +38,7 @@ pub struct CompletionHandle(Sender<Option<MappingUid>>);
 impl CompletionHandle {
     /// Broadcast that the operation has completed with the given mapping UID.
     ///
-    /// This wakes all tasks waiting on the corresponding [`WaitHandle`] and
-    /// provides them with the mapping UID.
+    /// Wakes all tasks waiting on the corresponding [`WaitHandle`], supplying the mapping UID.
     ///
     /// # Errors
     ///
@@ -60,7 +59,7 @@ pub struct WaitHandle(Receiver<Option<MappingUid>>);
 impl WaitHandle {
     /// Wait for the corresponding operation to complete and receive its mapping UID.
     ///
-    /// This blocks until the operation holding the [`CompletionHandle`] calls
+    /// Blocks until the operation holding the [`CompletionHandle`] calls
     /// [`CompletionHandle::complete`] with the mapping UID.
     ///
     /// # Errors
@@ -137,9 +136,8 @@ impl DeletionBarrier {
 
     /// Create a completion handle for signaling operation completion.
     ///
-    /// This increments the barrier's counter. When the returned handle is dropped,
-    /// the counter is automatically decremented. This ensures proper cleanup even on
-    /// panic or error.
+    /// Increments the barrier's counter. When the returned handle is dropped, the counter
+    /// is automatically decremented. This ensures proper cleanup even on panic or error.
     ///
     /// Each item or property operation should hold a completion handle which will
     /// automatically signal completion when dropped.
@@ -174,7 +172,7 @@ impl Default for DeletionBarrier {
 /// When this handle is dropped, it automatically decrements the barrier's counter
 /// and notifies the deletion operation if all operations have completed.
 ///
-/// This ensures cleanup happens even on panic or early return.
+/// Ensures cleanup happens even on panic or early return.
 ///
 /// Cloning this handle increments the barrier's counter, as each clone represents
 /// another operation that must complete.
@@ -213,7 +211,7 @@ pub struct DeletionWaitHandle {
 impl DeletionWaitHandle {
     /// Wait until all operations have signalled completion.
     ///
-    /// This blocks until the barrier's counter reaches zero, meaning all
+    /// blocks until the barrier's counter reaches zero, meaning all
     /// item and property operations for the collection have finished.
     pub async fn wait(&self) {
         loop {

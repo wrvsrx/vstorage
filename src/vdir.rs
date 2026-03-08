@@ -404,7 +404,7 @@ fn valid_creation_filename(item: &Item, opts: CreateItemOptions, extension: &str
 
 /// Joins an href to the storage's path.
 ///
-/// This method does safety checks to ensure that malicious input cannot write outside the
+/// Performs safety checks to ensure that malformed input cannot write outside the
 /// storage's directory.
 ///
 /// # Errors

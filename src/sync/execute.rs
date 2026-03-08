@@ -65,7 +65,7 @@ impl Executor {
 
     /// Set the concurrency level for operation execution.
     ///
-    /// This controls how many operations can execute in parallel. Higher values may improve
+    /// Controls how many operations can execute in parallel. Higher values may improve
     /// performance but increase resource usage.
     #[must_use]
     pub fn with_concurrency(mut self, concurrency: usize) -> Self {

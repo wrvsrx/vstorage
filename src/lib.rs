@@ -160,11 +160,11 @@ pub enum ErrorKind {
     PreconditionFailed,
     /// The requested operation is not possible on this specific instance.
     Unavailable,
-    /// This storage implementation does not support a required feature.
+    /// Storage implementation does not support a required feature.
     Unsupported,
     /// Uncategorised error.
     ///
-    /// This variant is deprecated and should not be used for any new error paths.
+    /// Deprecated and should not be used for any new error paths.
     // #[deprecated]
     Uncategorised,
 }
