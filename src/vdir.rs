@@ -1,4 +1,4 @@
-// Copyright 2023-2025 Hugo Osvaldo Barrera
+// Copyright 2023-2026 Hugo Osvaldo Barrera
 //
 // SPDX-License-Identifier: EUPL-1.2
 
@@ -244,7 +244,7 @@ impl Storage for VdirStorage {
 
         let mut file = AtomicFile::new(&path)?;
         file.write_all(value.as_bytes()).await?;
-        file.commit()?;
+        file.commit().await?;
         self.file_locks.release_file(file_lock).await;
         Ok(())
     }
@@ -284,10 +284,9 @@ impl Storage for VdirStorage {
         let absolute_path = build_item_path(&self.path, &self.extension, relpath.as_str())?;
         let mut file = AtomicFile::new(&absolute_path)?;
         file.write_all(item.as_str().as_bytes()).await?;
-        file.commit_new()?;
+        let meta = file.commit_new().await?;
 
-        // FIXME: etag calculation is subject to races. Should use `fstat` here
-        let etag = etag_for_path(absolute_path).await?;
+        let etag = etag_for_metadata(&meta);
         let item_ver = ItemVersion::new(relpath.into_string(), etag);
         Ok(item_ver)
     }
@@ -303,9 +302,8 @@ impl Storage for VdirStorage {
         let file_lock = self.file_locks.lock_file(filename.as_str()).await;
         let mut file = AtomicFile::new(&filename)?;
         file.write_all(item.as_str().as_bytes()).await?;
-        file.commit()?;
-        // FIXME: etag calculation is subject to races. Should use `fstat` here
-        let etag = etag_for_path(&filename).await?;
+        let meta = file.commit().await?;
+        let etag = etag_for_metadata(&meta);
         self.file_locks.release_file(file_lock).await;
         Ok(etag)
     }

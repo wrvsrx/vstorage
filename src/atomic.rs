@@ -1,9 +1,10 @@
-// Copyright 2024 Hugo Osvaldo Barrera
+// Copyright 2024-2026 Hugo Osvaldo Barrera
 //
 // SPDX-License-Identifier: ISC
 //
 use std::{
     ffi::{OsStr, OsString},
+    fs::Metadata,
     os::{fd::OwnedFd, unix::ffi::OsStrExt},
     path::PathBuf,
     pin::Pin,
@@ -83,19 +84,32 @@ impl AtomicFile {
 
     /// Commit content into the specified path, overwriting if it already exists.
     ///
+    /// Returns the file metadata of the committed file in a race-free way.
+    ///
     /// # Caveats
     ///
     /// If the file does not exist, this operations also succeeds.
-    pub fn commit(self) -> Result<()> {
+    pub async fn commit(self) -> Result<Metadata> {
         // TODO: must fsync parent directory first
+        let meta = self
+            .tempfile
+            .metadata()
+            .await
+            .map_err(|e| ErrorKind::Io.error(e))?;
         rustix::fs::renameat(&self.dir, self.temp_name, &self.dir, self.final_name)
             .map_err(|e| ErrorKind::Io.error(e))?;
-        Ok(())
+        Ok(meta)
     }
 
     /// Commit content into the specified path, failing if it already exists.
-    pub fn commit_new(self) -> Result<()> {
-        // TODO: must fsync parent directory first
+    ///
+    /// Returns the file metadata of the committed file in a race-free way.
+    pub async fn commit_new(self) -> Result<Metadata> {
+        let meta = self
+            .tempfile
+            .metadata()
+            .await
+            .map_err(|e| ErrorKind::Io.error(e))?;
         rustix::fs::linkat(
             &self.dir,
             &self.temp_name,
@@ -112,7 +126,7 @@ impl AtomicFile {
         })?;
         rustix::fs::unlinkat(self.dir, self.temp_name, AtFlags::empty())
             .map_err(|e| ErrorKind::Io.error(e))?;
-        Ok(())
+        Ok(meta)
     }
 }
 
@@ -140,5 +154,47 @@ impl AsyncWrite for AtomicFile {
     ) -> std::task::Poll<Result<(), std::io::Error>> {
         let inner = Pin::new(&mut Pin::get_mut(self).tempfile);
         AsyncWrite::poll_shutdown(inner, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::MetadataExt;
+
+    use tempfile::tempdir;
+    use tokio::io::AsyncWriteExt;
+
+    use super::AtomicFile;
+
+    #[tokio::test]
+    async fn metadata_preserved_after_commit() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("test.txt");
+
+        let mut file = AtomicFile::new(&path).unwrap();
+        file.write_all(b"hello world").await.unwrap();
+        let meta_before = file.commit().await.unwrap();
+
+        let meta_after = tokio::fs::metadata(&path).await.unwrap();
+
+        // rename() preserves inode and mtime.
+        assert_eq!(meta_before.ino(), meta_after.ino());
+        assert_eq!(meta_before.mtime(), meta_after.mtime());
+    }
+
+    #[tokio::test]
+    async fn metadata_preserved_after_commit_new() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("test.txt");
+
+        let mut file = AtomicFile::new(&path).unwrap();
+        file.write_all(b"hello world").await.unwrap();
+        let meta_before = file.commit_new().await.unwrap();
+
+        let meta_after = tokio::fs::metadata(&path).await.unwrap();
+
+        // link() preserves inode and mtime; unlink() doesn't affect the linked file.
+        assert_eq!(meta_before.ino(), meta_after.ino());
+        assert_eq!(meta_before.mtime(), meta_after.mtime());
     }
 }
