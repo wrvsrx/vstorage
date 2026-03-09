@@ -7,6 +7,8 @@
 - The `Property` type has been flattened into a single simpler type and been
   moved to the `vstorage::property` module.
 - Retain filenames when syncing between WebDAV and Vdir.
+- Allow using closures for `Executor::on_error`.
+- Prevent races when calculating metadata for atomic files.
 
 ## v0.6.0
 

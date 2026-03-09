@@ -4,7 +4,7 @@
 
 [package]
 name = "vstorage"
-version = "0.6.0"
+version = "0.7.0"
 authors = ["Hugo Osvaldo Barrera <hugo@whynothugo.nl>"]
 edition = "2024"
 description = "Common API for various icalendar/vcard storages."
@@ -31,7 +31,7 @@ http-body-util = "0.1.0"
 hyper = { version = "1", features = ["http1", "client"] }
 hyper-rustls = { version = "0.27.0", default-features = false, features = ["ring", "http1", "native-tokio", "tls12", "rustls-native-certs"] }
 hyper-util = { version = "0.1.20", features = ["client", "client-legacy", "http1"] }
-libdav = { version = "0.10.2", path = "./libdav" }
+libdav = { version = "0.10.3", path = "./libdav" }
 libjmap = { version = "0.1.0", path = "./libjmap", optional = true }
 log = "0.4.17"
 rand = "0.9"
