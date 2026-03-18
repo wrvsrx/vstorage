@@ -994,3 +994,62 @@ async fn sync_with_filename_collision() {
     assert!(items_b.iter().any(|i| i.item.as_str().contains("Event A")));
     assert!(items_b.iter().any(|i| i.item.as_str().contains("Event B")));
 }
+
+/// Test that items with the same href and uid but different line endings
+/// (proper CRLF vs malformed LF-only) are considered in sync.
+#[tokio::test]
+async fn sync_same_item_different_line_endings() {
+    let path_a = tempdir().unwrap();
+    let path_b = tempdir().unwrap();
+
+    let storage_a = Arc::new(
+        VdirStorage::builder(path_a.path().to_path_buf().try_into().unwrap())
+            .unwrap()
+            .build(ItemKind::Calendar),
+    );
+    let storage_b = Arc::new(
+        VdirStorage::builder(path_b.path().to_path_buf().try_into().unwrap())
+            .unwrap()
+            .build(ItemKind::Calendar),
+    );
+
+    storage_a.create_collection("calendar").await.unwrap();
+    storage_b.create_collection("calendar").await.unwrap();
+
+    let uid = "test-uid-line-endings";
+    let href = "calendar/test-event.ics";
+
+    let content_crlf = minimal_icalendar_with_uid(uid, "Test Event").unwrap();
+    let content_lf = content_crlf.replace("\r\n", "\n");
+    assert_ne!(
+        content_crlf, content_lf,
+        "Content should differ in line endings"
+    );
+
+    let file_a = path_a.path().join(href);
+    let file_b = path_b.path().join(href);
+    std::fs::write(&file_a, &content_crlf).unwrap();
+    std::fs::write(&file_b, &content_lf).unwrap();
+
+    let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
+        .with_mapping(SyncedCollection::direct("calendar".parse().unwrap()));
+
+    let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
+
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    let ops: Vec<Operation> = operations.try_collect().await.unwrap();
+
+    assert_eq!(ops.len(), 2, "Expected two operations, got {}", ops.len());
+
+    let has_collection_op = ops.iter().any(|op| matches!(op, Operation::Collection(_)));
+    assert!(
+        has_collection_op,
+        "Expected collection operations  got: {:?}",
+        ops
+    );
+
+    let has_status_op = ops
+        .iter()
+        .any(|op| matches!(op, Operation::Item(ItemOp::StatusOnly(_))));
+    assert!(has_status_op, "Expected status operations  got: {:?}", ops);
+}
