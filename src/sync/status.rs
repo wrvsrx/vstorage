@@ -250,8 +250,8 @@ impl StatusDatabase {
         self.conn.execute(concat!(
             "CREATE TABLE IF NOT EXISTS properties (",
             " mapping_uid INTEGER NOT NULL,",
-            " href_a TEXT NOT NULL,",
-            " href_b TEXT NOT NULL,",
+            " href_a TEXT NOT NULL,", // Removed in schema 6.
+            " href_b TEXT NOT NULL,", // Removed in schema 6.
             " property TEXT NOT NULL,",
             " value TEXT NOT NULL,",
             " FOREIGN KEY(mapping_uid) REFERENCES collections(uid)",
@@ -277,6 +277,9 @@ impl StatusDatabase {
         }
         if self.get_schema_version()? < 5 {
             self.migrate_v5()?;
+        }
+        if self.get_schema_version()? < 6 {
+            self.migrate_v6()?;
         }
         Ok(())
     }
@@ -541,19 +544,15 @@ impl StatusDatabase {
     pub(super) fn set_property(
         &self,
         mapping_uid: MappingUid,
-        href_a: &str,
-        href_b: &str,
         property: &str,
         value: &str,
     ) -> Result<(), StatusError> {
         let query = concat!(
-            "INSERT OR REPLACE INTO properties (mapping_uid, href_a, href_b, property, value) ",
-            "VALUES (:mapping_uid, :href_a, :href_b, :property, :value)",
+            "INSERT OR REPLACE INTO properties (mapping_uid, property, value) ",
+            "VALUES (:mapping_uid, :property, :value)",
         );
         let mut statement = self.conn.prepare(query)?;
         statement.bind((":mapping_uid", mapping_uid.0))?;
-        statement.bind((":href_a", href_a))?;
-        statement.bind((":href_b", href_b))?;
         statement.bind((":property", property))?;
         statement.bind((":value", value))?;
         statement.next()?;
@@ -563,19 +562,14 @@ impl StatusDatabase {
     pub(super) fn delete_property(
         &self,
         mapping_uid: MappingUid,
-        href_a: &str,
-        href_b: &str,
         property: &str,
     ) -> Result<(), StatusError> {
         let query = concat!(
             "DELETE FROM properties",
-            " WHERE mapping_uid = :mapping_uid AND href_a = :href_a AND href_b = :href_b",
-            " AND property = :property",
+            " WHERE mapping_uid = :mapping_uid AND property = :property",
         );
         let mut statement = self.conn.prepare(query)?;
         statement.bind((":mapping_uid", mapping_uid.0))?;
-        statement.bind((":href_a", href_a))?;
-        statement.bind((":href_b", href_b))?;
         statement.bind((":property", property))?;
         statement.next()?;
         Ok(())
@@ -753,6 +747,19 @@ impl StatusDatabase {
         self.conn
             .execute("ALTER TABLE collections ADD COLUMN sync_token_b TEXT")?;
         self.conn.execute("INSERT INTO meta (version) VALUES (5)")?;
+        self.conn.execute("COMMIT TRANSACTION")?;
+        Ok(())
+    }
+
+    fn migrate_v6(&self) -> Result<(), StatusError> {
+        self.conn.execute("BEGIN TRANSACTION")?;
+        self.conn.execute("DROP INDEX IF EXISTS by_href_a")?;
+        self.conn.execute("DROP INDEX IF EXISTS by_href_b")?;
+        self.conn
+            .execute("ALTER TABLE properties DROP COLUMN href_a")?;
+        self.conn
+            .execute("ALTER TABLE properties DROP COLUMN href_b")?;
+        self.conn.execute("INSERT INTO meta (version) VALUES (6)")?;
         self.conn.execute("COMMIT TRANSACTION")?;
         Ok(())
     }

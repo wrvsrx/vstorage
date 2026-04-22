@@ -405,10 +405,10 @@ impl Executor {
         // Status operation.
         match &op.kind {
             PropertyOpKind::Write { value, .. } | PropertyOpKind::UpdateStatus { value } => {
-                status.set_property(mapping_uid, href_a, href_b, op.property.name(), value)
+                status.set_property(mapping_uid, op.property.name(), value)
             }
             PropertyOpKind::Delete { .. } | PropertyOpKind::ClearStatus => {
-                status.delete_property(mapping_uid, href_a, href_b, op.property.name())
+                status.delete_property(mapping_uid, op.property.name())
             }
             PropertyOpKind::Conflict { .. } => unreachable!(),
         }
