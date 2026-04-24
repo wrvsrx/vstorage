@@ -5,7 +5,7 @@
 
 //! Common test utilities shared across test files.
 
-use rand::{Rng, distr::Alphanumeric, rng};
+use rand::{RngExt, distr::Alphanumeric, rng};
 use std::fmt::Write;
 
 pub fn random_string(len: usize) -> String {

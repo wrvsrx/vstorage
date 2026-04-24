@@ -13,7 +13,7 @@ mod jmap_tests {
     use libdav::CalDavClient;
     use libdav::dav::WebDavClient;
     use libjmap::calendar::Calendar;
-    use rand::{Rng as _, distr::Alphanumeric, rng};
+    use rand::{RngExt as _, distr::Alphanumeric, rng};
     use tokio::sync::{Mutex, MutexGuard};
     use tokio::time::sleep;
     use tower_http::auth::AddAuthorization;
