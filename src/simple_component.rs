@@ -58,12 +58,13 @@ impl<'a> Component<'a> {
 
         let mut parser = Parser::new(input);
         while let Some(line) = parser.next() {
-            if line.name() == "BEGIN" {
+            let name = line.name();
+            if name == "BEGIN" {
                 let new = Component::new(line.value());
                 if let Some(previous) = current.replace(new) {
                     stack.push(previous);
                 }
-            } else if line.name() == "END" {
+            } else if name == "END" {
                 let ending = current.take().ok_or(ComponentError::EndWithoutBegin)?;
                 if line.value() != ending.kind {
                     return Err(ComponentError::WrongEnd);
@@ -82,7 +83,7 @@ impl<'a> Component<'a> {
                     }
                 }
             } else if let Some(ref mut current) = current {
-                if line.name() == "UID" {
+                if name == "UID" {
                     current.uid = Some(line.value());
                 }
                 current.lines.push(line);
