@@ -571,7 +571,7 @@ impl Executor {
 pub enum ExecutionError {
     #[error(transparent)]
     Storage(#[from] crate::Error),
-    #[error("created collection {1} on side {0} does not have the expected id, it has: {2:?}")]
+    #[error("created collection {1} on side {0} has unexpected id, it has: {2:?}")]
     IdMismatch(Side, Href, Option<CollectionId>),
     #[error("planning error: {0}")]
     Planning(#[from] PlanError),
