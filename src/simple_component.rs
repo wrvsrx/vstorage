@@ -181,7 +181,7 @@ impl std::fmt::Display for Component<'_> {
             write!(f, "{}\r\n", line.raw())?;
         }
         for component in &self.subcomponents {
-            f.write_str(&component.to_string())?;
+            write!(f, "{component}")?;
         }
         write!(f, "END:{}\r\n", self.kind)
     }
