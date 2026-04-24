@@ -267,54 +267,16 @@ impl StatusDatabase {
             "CREATE UNIQUE INDEX IF NOT EXISTS by_href_b ON properties(href_b, property)",
         )?;
 
+        // Support for v1 -> v2 is long gone.
+
         if self.get_schema_version()? < 3 {
-            self.conn.execute("BEGIN TRANSACTION")?;
-            self.conn
-                .execute("ALTER TABLE collections DROP COLUMN id_a")?;
-            self.conn
-                .execute("ALTER TABLE collections DROP COLUMN id_b")?;
-            self.conn.execute("INSERT INTO meta (version) VALUES (3)")?;
-            self.conn.execute("COMMIT TRANSACTION")?;
+            self.migrate_v3()?;
         }
         if self.get_schema_version()? < 4 {
-            self.conn.execute("BEGIN TRANSACTION")?;
-            // SQLite has not way to alter a table and make it NOT NULL. We need to create a
-            // new table, copy all the data, swap the tables, and then delete the old one.
-            self.conn.execute(concat!(
-                "CREATE TABLE items_new (",
-                " ident TEXT NOT NULL,",
-                " mapping_uid TEXT NOT NULL,",
-                " hash TEXT NOT NULL,",
-                " href_a TEXT NOT NULL,",
-                " etag_a TEXT NOT NULL,",
-                " href_b TEXT NOT NULL,",
-                " etag_b TEXT NOT NULL,",
-                " FOREIGN KEY(mapping_uid) REFERENCES collections(uid)",
-                ")"
-            ))?;
-            self.conn.execute(
-                "INSERT INTO items_new SELECT ident, mapping_uid, hash, href_a, etag_a, href_b, etag_b FROM items"
-            )?;
-            self.conn.execute("DROP TABLE items")?;
-            self.conn.execute("ALTER TABLE items_new RENAME TO items")?;
-
-            // Also recreate indexes.
-            self.conn.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS by_ident ON items(ident, mapping_uid)",
-            )?;
-            self.conn
-                .execute("CREATE UNIQUE INDEX IF NOT EXISTS by_href ON items(href_b)")?;
-            self.conn.execute("INSERT INTO meta (version) VALUES (4)")?;
-            self.conn.execute("COMMIT TRANSACTION")?;
+            self.migrate_v4()?;
         }
         if self.get_schema_version()? < 5 {
-            self.conn.execute("BEGIN TRANSACTION")?;
-            self.conn
-                .execute("ALTER TABLE collections ADD COLUMN sync_token_a TEXT")?;
-            self.conn
-                .execute("ALTER TABLE collections ADD COLUMN sync_token_b TEXT")?;
-            self.conn.execute("INSERT INTO meta (version) VALUES (5)")?;
-            self.conn.execute("COMMIT TRANSACTION")?;
+            self.migrate_v5()?;
         }
         Ok(())
     }
@@ -739,6 +701,60 @@ impl StatusDatabase {
         } else {
             Ok(0)
         }
+    }
+
+    fn migrate_v3(&self) -> Result<(), StatusError> {
+        self.conn.execute("BEGIN TRANSACTION")?;
+        self.conn
+            .execute("ALTER TABLE collections DROP COLUMN id_a")?;
+        self.conn
+            .execute("ALTER TABLE collections DROP COLUMN id_b")?;
+        self.conn.execute("INSERT INTO meta (version) VALUES (3)")?;
+        self.conn.execute("COMMIT TRANSACTION")?;
+        Ok(())
+    }
+
+    fn migrate_v4(&self) -> Result<(), StatusError> {
+        self.conn.execute("BEGIN TRANSACTION")?;
+        // SQLite has not way to alter a table and make it NOT NULL. We need to create a
+        // new table, copy all the data, swap the tables, and then delete the old one.
+        self.conn.execute(concat!(
+            "CREATE TABLE items_new (",
+            " ident TEXT NOT NULL,",
+            " mapping_uid TEXT NOT NULL,",
+            " hash TEXT NOT NULL,",
+            " href_a TEXT NOT NULL,",
+            " etag_a TEXT NOT NULL,",
+            " href_b TEXT NOT NULL,",
+            " etag_b TEXT NOT NULL,",
+            " FOREIGN KEY(mapping_uid) REFERENCES collections(uid)",
+            ")"
+        ))?;
+        self.conn.execute(
+            "INSERT INTO items_new SELECT ident, mapping_uid, hash, href_a, etag_a, href_b, etag_b FROM items"
+        )?;
+        self.conn.execute("DROP TABLE items")?;
+        self.conn.execute("ALTER TABLE items_new RENAME TO items")?;
+
+        // Also recreate indexes.
+        self.conn
+            .execute("CREATE UNIQUE INDEX IF NOT EXISTS by_ident ON items(ident, mapping_uid)")?;
+        self.conn
+            .execute("CREATE UNIQUE INDEX IF NOT EXISTS by_href ON items(href_b)")?;
+        self.conn.execute("INSERT INTO meta (version) VALUES (4)")?;
+        self.conn.execute("COMMIT TRANSACTION")?;
+        Ok(())
+    }
+
+    fn migrate_v5(&self) -> Result<(), StatusError> {
+        self.conn.execute("BEGIN TRANSACTION")?;
+        self.conn
+            .execute("ALTER TABLE collections ADD COLUMN sync_token_a TEXT")?;
+        self.conn
+            .execute("ALTER TABLE collections ADD COLUMN sync_token_b TEXT")?;
+        self.conn.execute("INSERT INTO meta (version) VALUES (5)")?;
+        self.conn.execute("COMMIT TRANSACTION")?;
+        Ok(())
     }
 }
 
