@@ -337,15 +337,15 @@ mod test {
         for (i, op_result) in operations.iter().enumerate() {
             if let Ok(op) = op_result {
                 match op {
-                    Operation::Item(ItemOp::Delete(d)) if d.side == Side::A => {
-                        if first_item_delete_pos.is_none() {
-                            first_item_delete_pos = Some(i);
-                        }
+                    Operation::Item(ItemOp::Delete(d))
+                        if d.side == Side::A && first_item_delete_pos.is_none() =>
+                    {
+                        first_item_delete_pos = Some(i);
                     }
-                    Operation::Collection(CollectionOp::Delete { .. }) => {
-                        if collection_delete_pos.is_none() {
-                            collection_delete_pos = Some(i);
-                        }
+                    Operation::Collection(CollectionOp::Delete { .. })
+                        if collection_delete_pos.is_none() =>
+                    {
+                        collection_delete_pos = Some(i);
                     }
                     _ => {}
                 }
