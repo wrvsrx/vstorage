@@ -324,15 +324,15 @@ impl std::fmt::Display for CollectionOp {
             }
             CollectionOp::CreateInOne { mapping, side, .. } => {
                 let alias = mapping.alias();
-                write!(f, "create collection '{alias}' in storage {side}",)
+                write!(f, "create collection '{alias}' in storage {side}")
             }
             CollectionOp::CreateInBoth { mapping, .. } => {
                 let alias = mapping.alias();
-                write!(f, "create collection '{alias}' in both storages",)
+                write!(f, "create collection '{alias}' in both storages")
             }
             CollectionOp::Delete { mapping, side, .. } => {
                 let alias = mapping.alias();
-                write!(f, "delete collection '{alias}' from storage {side}",)
+                write!(f, "delete collection '{alias}' from storage {side}")
             }
             CollectionOp::StoreSyncToken {
                 mapping_uid, side, ..

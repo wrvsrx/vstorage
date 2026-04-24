@@ -205,7 +205,7 @@ where
 
         if item.href != href {
             return Err(ErrorKind::InvalidData
-                .error(format!("Requested href: {}, got: {}", href, item.href,)));
+                .error(format!("Requested href: {}, got: {}", href, item.href)));
         }
 
         let etag = item
@@ -255,7 +255,7 @@ where
         let item = results.pop().expect("results has exactly one item");
         if item.href != href {
             return Err(ErrorKind::Uncategorised
-                .error(format!("Requested href: {}, got: {}", href, item.href,)));
+                .error(format!("Requested href: {}, got: {}", href, item.href)));
         }
 
         let content = item
