@@ -200,9 +200,7 @@ where
 
         // TODO: it would be best if the parser could operate on a stream, although that might
         //       complicate copying VTIMEZONEs inline if they are at the end of the stream.
-        let refs = Component::parse(&raw)
-            .map_err(|e| ErrorKind::InvalidData.error(e))?
-            .into_split_collection()
+        let refs = Component::parse_split(&raw)
             .map_err(|e| ErrorKind::InvalidData.error(e))?
             .iter()
             .map(|c| {
@@ -225,9 +223,7 @@ where
 
         // TODO: it would be best if the parser could operate on a stream, although that might
         //       complicate inlining VTIMEZONEs that are at the end.
-        let item = Component::parse(&raw)
-            .map_err(|e| ErrorKind::InvalidData.error(e))?
-            .into_split_collection()
+        let item = Component::parse_split(&raw)
             .map_err(|e| ErrorKind::InvalidData.error(e))?
             .iter()
             .find_map(|c| {
@@ -254,9 +250,7 @@ where
         // TODO: it would be best if the parser could operate on a stream, although that might
         //       complicate inlining VTIMEZONEs that are at the end.
 
-        Component::parse(&raw)
-            .map_err(|e| ErrorKind::InvalidData.error(e))?
-            .into_split_collection()
+        Component::parse_split(&raw)
             .map_err(|e| ErrorKind::InvalidData.error(e))?
             .iter()
             .filter_map(|c| {
@@ -282,10 +276,8 @@ where
 
         // TODO: it would be best if the parser could operate on a stream, although that might
         //       complicate inlining VTIMEZONEs that are at the end.
-        let components = Component::parse(&raw)
-            .map_err(|e| ErrorKind::InvalidData.error(e))?
-            .into_split_collection()
-            .map_err(|e| ErrorKind::InvalidData.error(e))?;
+        let components =
+            Component::parse_split(&raw).map_err(|e| ErrorKind::InvalidData.error(e))?;
 
         components
             .iter()
