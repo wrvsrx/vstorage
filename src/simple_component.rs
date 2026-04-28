@@ -69,141 +69,175 @@ impl<'a> Component<'a> {
     ///
     /// For a calendar with multiple `VEVENT`s and `VTIMEZONE`, returns individual
     /// `VEVENT`s wrapped in `VCALENDAR`s with relevant `VTIMEZONE` components copied in.
-    #[allow(clippy::too_many_lines)]
     pub(crate) fn parse_split(input: &'a str) -> Result<Vec<Component<'a>>, ComponentError> {
-        let mut input_context: Vec<Cow<'a, str>> = Vec::new(); // Track BEGIN/END.
-        let mut builder: Option<Builder<'a>> = None;
+        let mut state = ParseState::new(input);
 
-        let mut timezones: HashMap<String, Component<'a>> = HashMap::new();
-        let mut items: HashMap<Cow<'a, str>, Component<'a>> = HashMap::new();
-        let mut without_uid: Vec<Component<'a>> = Vec::new();
-
-        let mut parser = Parser::new(input);
-
-        while let Some(line) = parser.next() {
-            let name = line.name();
-
-            if name == "BEGIN" {
-                let kind = line.value();
-                input_context.push(kind.clone());
-
-                match kind.as_ref() {
-                    "VTIMEZONE" => match &mut builder {
-                        Some(_) => return Err(ComponentError::InvalidStructure),
-                        None => builder = Some(Builder::Timezone(Component::new(kind))),
-                    },
-                    "VEVENT" | "VTODO" | "VJOURNAL" => {
-                        if builder
-                            .replace(Builder::Item(ItemBuilder::new(kind)))
-                            .is_some()
-                        {
-                            return Err(ComponentError::InvalidStructure);
-                        }
-                    }
-                    "VCALENDAR" => {
-                        if builder.is_some() {
-                            return Err(ComponentError::InvalidStructure);
-                        }
-                        // Root VCALENDAR is not tracked.
-                    }
-                    _ => match &mut builder {
-                        Some(builder) => builder.push_subcomponent(Component::new(kind)),
-                        None => return Err(ComponentError::UnknownComponent(kind.to_string())),
-                    },
-                }
-            } else if name == "END" {
-                let kind = line.value();
-
-                let expected = input_context.pop().ok_or(ComponentError::EndWithoutBegin)?;
-                if kind != expected {
-                    return Err(ComponentError::WrongEnd);
-                }
-
-                match kind.as_ref() {
-                    "VTIMEZONE" => match builder.take() {
-                        Some(Builder::Timezone(tz)) => match &tz.tzid {
-                            Some(tzid) => {
-                                timezones.insert(normalize_tzid(tzid), tz);
-                            }
-                            None => {
-                                warn!("VTIMEZONE component has no TZID property.");
-                            }
-                        },
-                        Some(Builder::Item(mut item_builder)) => {
-                            item_builder.pop_subcomponent();
-                            builder = Some(Builder::Item(item_builder));
-                        }
-                        None => {
-                            unreachable!("input_context would be None if this were None");
-                        }
-                    },
-                    "VEVENT" | "VTODO" | "VJOURNAL" => {
-                        if let Some(Builder::Item(item_builder)) = builder.take() {
-                            let wrapper = item_builder.into_item();
-                            match wrapper.subcomponents.first().and_then(|c| c.uid.as_ref()) {
-                                Some(uid) => {
-                                    items.insert(uid.clone(), wrapper);
-                                }
-                                None => {
-                                    without_uid.push(wrapper);
-                                }
-                            }
-                        }
-                    }
-                    _ => {
-                        if let Some(Builder::Item(item_builder)) = &mut builder {
-                            item_builder.pop_subcomponent();
-                        }
-                        // VCALENDAR at root level will match input_context.is_empty() below.
+        while let Some(line) = state.parser.next() {
+            match line.name().as_ref() {
+                "BEGIN" => state.handle_begin(&line)?,
+                "END" => {
+                    if state.handle_end(&line)? {
+                        return Ok(state.finalize());
                     }
                 }
-
-                if input_context.is_empty() {
-                    if parser.next().is_some_and(|l| !l.raw().is_empty()) {
-                        return Err(ComponentError::DataAfterEnd);
-                    }
-
-                    // Clone relevant timezones into each wrapper
-                    let mut result: Vec<Component<'a>> =
-                        Vec::with_capacity(items.len() + without_uid.len());
-
-                    let all_items = items.into_values().chain(without_uid);
-
-                    for mut wrapper in all_items {
-                        for tzid in &wrapper.referenced_tzids {
-                            if let Some(tz) = timezones.get(tzid) {
-                                wrapper.subcomponents.push(tz.clone());
-                            } else {
-                                warn!("Component references non-existent TZID: {tzid}");
-                            }
-                        }
-                        result.push(wrapper);
-                    }
-                    return Ok(result);
-                }
-            } else {
-                // Property line.
-                match &mut builder {
-                    Some(Builder::Timezone(tz)) => {
-                        if name == "TZID" {
-                            tz.tzid = Some(line.value());
-                        }
-                        tz.lines.push(line);
-                    }
-                    Some(Builder::Item(item_builder)) => {
-                        item_builder.process_line(line);
-                    }
-                    None => {
-                        if input_context.is_empty() {
-                            return Err(ComponentError::DataOutsideBeginEnd);
-                        }
-                        // Inside root VCALENDAR but not in any item. Ignore.
-                    }
-                }
+                _ => state.handle_property(line)?,
             }
         }
 
         Err(ComponentError::UnexpectedEof)
+    }
+}
+
+/// State for the single-pass parser.
+struct ParseState<'a> {
+    parser: Parser<'a>,
+    input_context: Vec<Cow<'a, str>>,
+    builder: Option<Builder<'a>>,
+    timezones: HashMap<String, Component<'a>>,
+    items: HashMap<Cow<'a, str>, Component<'a>>,
+    without_uid: Vec<Component<'a>>,
+}
+
+impl<'a> ParseState<'a> {
+    fn new(input: &'a str) -> Self {
+        ParseState {
+            parser: Parser::new(input),
+            input_context: Vec::new(),
+            builder: None,
+            timezones: HashMap::new(),
+            items: HashMap::new(),
+            without_uid: Vec::new(),
+        }
+    }
+
+    fn handle_begin(&mut self, line: &ContentLine<'a>) -> Result<(), ComponentError> {
+        let kind = line.value();
+        self.input_context.push(kind.clone());
+
+        match kind.as_ref() {
+            "VTIMEZONE" => match &mut self.builder {
+                Some(_) => return Err(ComponentError::InvalidStructure),
+                None => self.builder = Some(Builder::Timezone(Component::new(kind))),
+            },
+            "VEVENT" | "VTODO" | "VJOURNAL" => {
+                if self
+                    .builder
+                    .replace(Builder::Item(ItemBuilder::new(kind)))
+                    .is_some()
+                {
+                    return Err(ComponentError::InvalidStructure);
+                }
+            }
+            "VCALENDAR" => {
+                if self.builder.is_some() {
+                    return Err(ComponentError::InvalidStructure);
+                }
+            }
+            _ => match &mut self.builder {
+                Some(builder) => builder.push_subcomponent(Component::new(kind)),
+                None => return Err(ComponentError::UnknownComponent(kind.to_string())),
+            },
+        }
+        Ok(())
+    }
+
+    /// Returns true if root VCALENDAR ended (parsing complete).
+    fn handle_end(&mut self, line: &ContentLine<'a>) -> Result<bool, ComponentError> {
+        let kind = line.value();
+
+        let expected = self
+            .input_context
+            .pop()
+            .ok_or(ComponentError::EndWithoutBegin)?;
+        if kind != expected {
+            return Err(ComponentError::WrongEnd);
+        }
+
+        match kind.as_ref() {
+            "VTIMEZONE" => match self.builder.take() {
+                Some(Builder::Timezone(tz)) => match &tz.tzid {
+                    Some(tzid) => {
+                        self.timezones.insert(normalize_tzid(tzid), tz);
+                    }
+                    None => {
+                        warn!("VTIMEZONE component has no TZID property.");
+                    }
+                },
+                Some(Builder::Item(mut item_builder)) => {
+                    item_builder.pop_subcomponent();
+                    self.builder = Some(Builder::Item(item_builder));
+                }
+                None => {
+                    unreachable!("input_context would be None if this were None");
+                }
+            },
+            "VEVENT" | "VTODO" | "VJOURNAL" => {
+                if let Some(Builder::Item(item_builder)) = self.builder.take() {
+                    let wrapper = item_builder.into_item();
+                    match wrapper.subcomponents.first().and_then(|c| c.uid.as_ref()) {
+                        Some(uid) => {
+                            self.items.insert(uid.clone(), wrapper);
+                        }
+                        None => {
+                            self.without_uid.push(wrapper);
+                        }
+                    }
+                }
+            }
+            _ => {
+                if let Some(Builder::Item(item_builder)) = &mut self.builder {
+                    item_builder.pop_subcomponent();
+                }
+            }
+        }
+
+        if self.input_context.is_empty() {
+            if self.parser.next().is_some_and(|l| !l.raw().is_empty()) {
+                return Err(ComponentError::DataAfterEnd);
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn handle_property(&mut self, line: ContentLine<'a>) -> Result<(), ComponentError> {
+        let name = line.name();
+
+        match &mut self.builder {
+            Some(Builder::Timezone(tz)) => {
+                if name == "TZID" {
+                    tz.tzid = Some(line.value());
+                }
+                tz.lines.push(line);
+            }
+            Some(Builder::Item(item_builder)) => {
+                item_builder.process_line(line);
+            }
+            None => {
+                if self.input_context.is_empty() {
+                    return Err(ComponentError::DataOutsideBeginEnd);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn finalize(self) -> Vec<Component<'a>> {
+        let mut result: Vec<Component<'a>> =
+            Vec::with_capacity(self.items.len() + self.without_uid.len());
+
+        for mut wrapper in self.items.into_values().chain(self.without_uid) {
+            for tzid in &wrapper.referenced_tzids {
+                if let Some(tz) = self.timezones.get(tzid) {
+                    wrapper.subcomponents.push(tz.clone());
+                } else {
+                    warn!("Component references non-existent TZID: {tzid}");
+                }
+            }
+            result.push(wrapper);
+        }
+
+        result
     }
 }
 
