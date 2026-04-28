@@ -163,10 +163,7 @@ impl<'a> ParseState<'a> {
                         warn!("VTIMEZONE component has no TZID property.");
                     }
                 },
-                Some(Builder::Item(mut item_builder)) => {
-                    item_builder.pop_subcomponent();
-                    self.builder = Some(Builder::Item(item_builder));
-                }
+                Some(Builder::Item(_)) => return Err(ComponentError::InvalidStructure),
                 None => {
                     unreachable!("input_context would be None if this were None");
                 }
