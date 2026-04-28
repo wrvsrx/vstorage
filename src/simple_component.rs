@@ -595,4 +595,28 @@ mod test {
             assert!(!component.to_string().contains("Pacific/Honolulu"));
         }
     }
+
+    #[test]
+    fn test_data_after_end() {
+        use super::Component;
+
+        let calendar = [
+            "BEGIN:VCALENDAR",
+            "BEGIN:VEVENT",
+            "UID:test-event",
+            "END:VEVENT",
+            "END:VCALENDAR",
+            "BEGIN:VCALENDAR", // Extra content after proper end.
+            "BEGIN:VEVENT",
+            "UID:orphan-event",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ]
+        .join("\r\n");
+
+        assert_eq!(
+            Component::parse_split(&calendar),
+            Err(ComponentError::DataAfterEnd)
+        );
+    }
 }
