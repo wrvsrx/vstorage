@@ -7,10 +7,9 @@
 use std::path::Path;
 
 use async_trait::async_trait;
-use http::{Request, Response, StatusCode, Uri};
-use hyper::body::Incoming;
+use http::{StatusCode, Uri};
 use libdav::{
-    CardDavClient,
+    CardDavClient, HttpClient,
     carddav::{
         CreateAddressBook, FindAddressBookHomeSet, FindAddressBooks, GetAddressBookResources,
     },
@@ -19,7 +18,6 @@ use libdav::{
         WebDavError, mime_types,
     },
 };
-use tower::Service;
 
 use crate::{
     CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
@@ -37,22 +35,12 @@ use crate::{
 pub use crate::dav::CollectionIdSegment;
 
 /// Builder for [`CardDavStorage`].
-pub struct CardDavStorageBuilder<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+pub struct CardDavStorageBuilder<C: HttpClient> {
     client: CardDavClient<C>,
     collection_id_segment: CollectionIdSegment,
 }
 
-impl<C> CardDavStorageBuilder<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+impl<C: HttpClient> CardDavStorageBuilder<C> {
     /// Set the collection ID segment strategy.
     ///
     /// Specifies which segment of a collection's URL path should be used as the collection id.
@@ -91,12 +79,7 @@ where
     }
 }
 
-impl<C> CardDavStorage<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+impl<C: HttpClient> CardDavStorage<C> {
     /// Create a new builder for this storage type.
     #[must_use]
     pub fn builder(client: CardDavClient<C>) -> CardDavStorageBuilder<C> {
@@ -110,24 +93,14 @@ where
 /// A storage backed by a carddav server.
 ///
 /// A single storage represents a single server with a specific set of credentials.
-pub struct CardDavStorage<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+pub struct CardDavStorage<C: HttpClient> {
     client: CardDavClient<C>,
     address_book_home_set: Vec<Uri>,
     address_book_id_segment: CollectionIdSegment,
 }
 
 #[async_trait]
-impl<C> Storage for CardDavStorage<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+impl<C: HttpClient> Storage for CardDavStorage<C> {
     fn item_kind(&self) -> ItemKind {
         ItemKind::AddressBook
     }

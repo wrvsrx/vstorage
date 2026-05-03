@@ -9,10 +9,9 @@
 //! See the [Webcal wikipedia page](https://en.wikipedia.org/wiki/Webcal).
 
 use async_trait::async_trait;
-use http::{Method, Request, Response, StatusCode, Uri};
+use http::{Method, Request, StatusCode, Uri};
 use http_body_util::BodyExt;
-use hyper::body::Incoming;
-use tower::Service;
+use libdav::HttpClient;
 
 use crate::{
     CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
@@ -25,23 +24,13 @@ use crate::{
 };
 
 /// Builder for [`WebCalStorage`].
-pub struct WebCalStorageBuilder<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + Clone + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+pub struct WebCalStorageBuilder<C: HttpClient + Clone> {
     http_client: C,
     url: Uri,
     collection_id: CollectionId,
 }
 
-impl<C> WebCalStorageBuilder<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + Clone + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+impl<C: HttpClient + Clone> WebCalStorageBuilder<C> {
     /// Build the storage instance.
     ///
     /// Synchronous as no I/O operations are required.
@@ -70,15 +59,7 @@ where
 /// describe the only available collection.
 // TODO: If an alternative href is provided, it should be used as a path on the same host.
 //       Note that discovery will only support the one matching the input URL.
-pub struct WebCalStorage<C>
-where
-    // XXX: Clone can be dropped after tower drops it `mut` for `tower_service::Service::call`
-    //      See: https://github.com/hyperium/hyper/issues/3784#issuecomment-2491667302
-    //      See: https://github.com/tower-rs/tower/issues/753
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + Clone + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+pub struct WebCalStorage<C: HttpClient + Clone> {
     /// The URL of the remote icalendar resource. Must be HTTP or HTTPS.
     url: Uri,
     /// The href and id to be given to the single collection available.
@@ -86,12 +67,7 @@ where
     http_client: C,
 }
 
-impl<C> WebCalStorage<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + Clone + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+impl<C: HttpClient + Clone> WebCalStorage<C> {
     /// Create a builder for this storage type.
     #[must_use]
     pub fn builder(
@@ -146,12 +122,7 @@ where
 }
 
 #[async_trait]
-impl<C> Storage for WebCalStorage<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + Clone + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+impl<C: HttpClient + Clone> Storage for WebCalStorage<C> {
     fn item_kind(&self) -> ItemKind {
         ItemKind::Calendar
     }

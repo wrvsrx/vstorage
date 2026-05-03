@@ -7,17 +7,15 @@
 use std::path::Path;
 
 use async_trait::async_trait;
-use http::{Request, Response, StatusCode, Uri};
-use hyper::body::Incoming;
+use http::{StatusCode, Uri};
 use libdav::{
-    CalDavClient,
+    CalDavClient, HttpClient,
     caldav::{CreateCalendar, FindCalendarHomeSet, FindCalendars, GetCalendarResources},
     dav::{
         CheckSupport, Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty,
         mime_types,
     },
 };
-use tower::Service;
 
 use crate::{
     CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
@@ -35,22 +33,12 @@ use crate::{
 pub use crate::dav::CollectionIdSegment;
 
 /// Builder for [`CalDavStorage`].
-pub struct CalDavStorageBuilder<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+pub struct CalDavStorageBuilder<C: HttpClient> {
     client: CalDavClient<C>,
     collection_id_segment: CollectionIdSegment,
 }
 
-impl<C> CalDavStorageBuilder<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+impl<C: HttpClient> CalDavStorageBuilder<C> {
     /// Set the collection ID segment strategy.
     ///
     /// Specifies which segment of a collection's URL path should be used as the collection id.
@@ -89,12 +77,7 @@ where
     }
 }
 
-impl<C> CalDavStorage<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+impl<C: HttpClient> CalDavStorage<C> {
     /// Create a new builder for this storage type.
     #[must_use]
     pub fn builder(client: CalDavClient<C>) -> CalDavStorageBuilder<C> {
@@ -108,24 +91,14 @@ where
 /// A storage backed by a CalDAV server.
 ///
 /// A single storage represents a single server with a specific set of credentials.
-pub struct CalDavStorage<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+pub struct CalDavStorage<C: HttpClient> {
     client: CalDavClient<C>,
     calendar_home_set: Vec<Uri>,
     calendar_id_segment: CollectionIdSegment,
 }
 
 #[async_trait]
-impl<C> Storage for CalDavStorage<C>
-where
-    C: Service<Request<String>, Response = Response<Incoming>> + Send + Sync + 'static,
-    C::Error: std::error::Error + Send + Sync,
-    C::Future: Send + Sync,
-{
+impl<C: HttpClient> Storage for CalDavStorage<C> {
     fn item_kind(&self) -> ItemKind {
         ItemKind::Calendar
     }
