@@ -187,6 +187,7 @@ pub(crate) async fn create_mappings_for_pair(
 }
 
 fn check_for_duplicate_mappings(mappings: &[Arc<ResolvedMapping>]) -> Result<(), PlanError> {
+    // Typically very few, so Vec is probably faster than HashSet.
     let mut seen = Vec::<(&Href, &Href)>::new(); // Contains (href_a, href_b)
 
     for mapping in mappings {
