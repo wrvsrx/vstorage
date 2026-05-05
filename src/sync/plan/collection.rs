@@ -4,7 +4,7 @@
 
 //! Collection operation generation.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, hash_map};
 use std::sync::Arc;
 
 use log::warn;
@@ -34,9 +34,7 @@ pub(super) struct CollectionGenerator {
     mapping_uid_source: MappingUidSource,
     deletion_barrier: Option<DeletionBarrier>,
     // Item data (buffered, algorithmically required).
-    item_uids: std::vec::IntoIter<String>,
-    items_a: Vec<SideState>,
-    items_b: Vec<SideState>,
+    items_by_uid: hash_map::IntoIter<String, (Option<SideState>, Option<SideState>)>,
     // Property data (lazily loaded).
     properties: Option<std::vec::IntoIter<PropertyOp>>,
     // Mapping for this collection.
@@ -130,27 +128,26 @@ impl CollectionGenerator {
             }
         });
 
-        // Deduplicate UIDs across both sides and status.
-        let all_uids_set: HashSet<&str> = items_a
-            .iter()
-            .chain(items_b.iter())
-            .map(|i| i.state().uid.as_str())
-            .chain(status_uids.iter().map(String::as_str))
-            .collect();
-        let item_uids = all_uids_set
-            .into_iter()
-            .map(ToOwned::to_owned)
-            .collect::<Vec<_>>()
-            .into_iter();
+        // Implicitly deduplicate UIDs across both sides and status.
+        let mut items_by_uid = HashMap::<String, (Option<SideState>, Option<SideState>)>::new();
+        for item in items_a {
+            let uid = item.state().uid.clone();
+            items_by_uid.entry(uid).or_default().0 = Some(item);
+        }
+        for item in items_b {
+            let uid = item.state().uid.clone();
+            items_by_uid.entry(uid).or_default().1 = Some(item);
+        }
+        for uid in status_uids {
+            items_by_uid.entry(uid).or_default();
+        }
 
         Ok(Some(CollectionGenerator {
             collection_op: op,
             collection_deletion: deletion,
             mapping_uid_source,
             deletion_barrier,
-            item_uids,
-            items_a,
-            items_b,
+            items_by_uid: items_by_uid.into_iter(),
             properties: None,
             mapping,
             mode: pair.mode.clone(),
@@ -324,18 +321,7 @@ impl CollectionGenerator {
         }
 
         // Item ops (one per call, iterator resumes where it left off).
-        while let Some(uid) = self.item_uids.next() {
-            let side_a = self
-                .items_a
-                .iter()
-                .position(|i| i.state().uid == uid)
-                .map(|pos| self.items_a.swap_remove(pos));
-            let side_b = self
-                .items_b
-                .iter()
-                .position(|i| i.state().uid == uid)
-                .map(|pos| self.items_b.swap_remove(pos));
-
+        for (uid, (side_a, side_b)) in self.items_by_uid.by_ref() {
             let previous = match (status, self.mapping_uid_source.immediate()) {
                 (Some(s), Some(m)) => match s.get_item_hash_by_uid(m, &uid) {
                     Ok(prev) => prev,
