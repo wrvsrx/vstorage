@@ -90,10 +90,7 @@ type NextFuture = Pin<
 ///
 /// It is safe to run operations concurrently; operations contain handles to ensure dependant
 /// operations wait for others before running.
-pub struct Plan {
-    state: Option<PlanStreamState>,
-    pending: Option<NextFuture>,
-}
+pub struct Plan(Option<NextFuture>);
 
 impl Plan {
     /// Create a new plan for a given storage pair.
@@ -132,10 +129,7 @@ impl Plan {
             stale_mappings,
         };
 
-        Ok(Plan {
-            state: Some(state),
-            pending: None,
-        })
+        Ok(Plan(Some(Box::pin(state.next_operation()))))
     }
 }
 
@@ -145,29 +139,20 @@ impl Stream for Plan {
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let this = self.as_mut().get_mut();
 
-        loop {
-            if let Some(ref mut fut) = this.pending {
-                return match fut.as_mut().poll(cx) {
-                    Poll::Ready(Some((result, new_state))) => {
-                        this.pending = None;
-                        this.state = Some(new_state);
-                        Poll::Ready(Some(result))
-                    }
-                    Poll::Ready(None) => {
-                        this.pending = None;
-                        this.state = None;
-                        Poll::Ready(None)
-                    }
-                    Poll::Pending => Poll::Pending,
-                };
-            }
+        let Some(ref mut fut) = this.0 else {
+            return Poll::Ready(None);
+        };
 
-            if let Some(state) = this.state.take() {
-                this.pending = Some(Box::pin(state.next_operation()));
-                // Next loop polls future.
-            } else {
-                return Poll::Ready(None); // Done.
+        match fut.as_mut().poll(cx) {
+            Poll::Ready(Some((result, new_state))) => {
+                this.0 = Some(Box::pin(new_state.next_operation()));
+                Poll::Ready(Some(result))
             }
+            Poll::Ready(None) => {
+                this.0 = None;
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
         }
     }
 }
