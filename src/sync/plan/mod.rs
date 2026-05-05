@@ -68,13 +68,7 @@ pub enum PlanError {
 }
 
 // Type alias for readability.
-type NextFuture = Pin<
-    Box<
-        dyn Future<Output = Option<(Result<Operation, PlanError>, PlanStreamState)>>
-            + Send
-            + 'static,
-    >,
->;
+type PlanStreamOutput = Option<(Result<Operation, PlanError>, PlanStreamState)>;
 
 /// Stream generating actions that would synchronise a pair of storages.
 ///
@@ -90,7 +84,7 @@ type NextFuture = Pin<
 ///
 /// It is safe to run operations concurrently; operations contain handles to ensure dependant
 /// operations wait for others before running.
-pub struct Plan(Option<NextFuture>);
+pub struct Plan(Option<Pin<Box<dyn Future<Output = PlanStreamOutput> + Send + 'static>>>);
 
 impl Plan {
     /// Create a new plan for a given storage pair.
