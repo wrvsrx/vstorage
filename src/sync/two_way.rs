@@ -168,8 +168,10 @@ impl TwoWaySync {
         on_complete: Option<DeletionCompletionHandle>,
     ) -> ItemOp {
         match (side_a, side_b) {
-            (None, None) => unreachable!("item does not exist anywhere"),
-            (Some(a), None) => {
+            (None, None) => {
+                unreachable!("item must exist on at least one side")
+            }
+            (Some(a @ SideState::Changed { .. }), None) => {
                 let name = resource_name(&a.state().version.href);
                 ItemOp::Write(WriteItem {
                     source: a.into(),
@@ -183,7 +185,7 @@ impl TwoWaySync {
                     on_complete,
                 })
             }
-            (None, Some(b)) => {
+            (None, Some(b @ SideState::Changed { .. })) => {
                 let name = resource_name(&b.state().version.href);
                 ItemOp::Write(WriteItem {
                     source: b.into(),
@@ -197,15 +199,24 @@ impl TwoWaySync {
                     on_complete,
                 })
             }
-            (Some(a), Some(b)) => {
-                if a.state().hash == b.state().hash {
+            (
+                Some(SideState::Changed {
+                    state: a,
+                    data: data_a,
+                }),
+                Some(SideState::Changed {
+                    state: b,
+                    data: data_b,
+                }),
+            ) => {
+                if a.hash == b.hash {
                     ItemOp::StatusOnly(StatusOnly {
                         action: StatusAction::Insert {
-                            uid: a.state().uid.clone(),
-                            hash: a.state().hash.clone(),
+                            uid: a.uid.clone(),
+                            hash: a.hash.clone(),
                             versions: StatusVersions {
-                                a: a.into(),
-                                b: b.into(),
+                                a: a.version,
+                                b: b.version,
                             },
                         },
                         mapping_uid: mapping_uid_source,
@@ -214,11 +225,14 @@ impl TwoWaySync {
                 } else {
                     ItemOp::Conflict {
                         info: ConflictInfo {
-                            // FIXME: if we determined a conflict, we know data has been pre-fetched.
-                            a: a.into_item_with_data()
-                                .expect("must have fetched data for new item"),
-                            b: b.into_item_with_data()
-                                .expect("must have fetched data for new item"),
+                            a: ItemWithData {
+                                state: a,
+                                data: data_a,
+                            },
+                            b: ItemWithData {
+                                state: b,
+                                data: data_b,
+                            },
                             old: None,
                             collection_a: mapping.a().href().clone(),
                             collection_b: mapping.b().href().clone(),
@@ -228,6 +242,9 @@ impl TwoWaySync {
                         on_complete,
                     }
                 }
+            }
+            (Some(SideState::Unchanged { .. }), _) | (_, Some(SideState::Unchanged { .. })) => {
+                unreachable!("new item cannot have Unchanged state")
             }
         }
     }
