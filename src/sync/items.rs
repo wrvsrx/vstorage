@@ -72,15 +72,6 @@ impl SideState {
             Self::Changed { state, .. } | Self::Unchanged { state } => state,
         }
     }
-
-    /// Convert to `ItemWithData`, returning `None` if unchanged (data not available).
-    #[must_use]
-    pub fn into_item_with_data(self) -> Option<ItemWithData> {
-        match self {
-            Self::Changed { state, data } => Some(ItemWithData { state, data }),
-            Self::Unchanged { .. } => None,
-        }
-    }
 }
 
 impl From<SideState> for ItemVersion {
