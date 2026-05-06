@@ -81,18 +81,6 @@ impl SideState {
             Self::Unchanged { .. } => None,
         }
     }
-
-    /// Convert to `ItemSource`, preserving data if available.
-    #[must_use]
-    pub fn into_item_source(self) -> ItemSource {
-        match self {
-            Self::Changed { state, data } => ItemSource {
-                state,
-                data: Some(data),
-            },
-            Self::Unchanged { state } => ItemSource { state, data: None },
-        }
-    }
 }
 
 impl From<SideState> for ItemVersion {
@@ -100,6 +88,19 @@ impl From<SideState> for ItemVersion {
     fn from(value: SideState) -> Self {
         match value {
             SideState::Changed { state, .. } | SideState::Unchanged { state } => state.version,
+        }
+    }
+}
+
+impl From<SideState> for ItemSource {
+    /// Convert from `SideState`, preserving data is any.
+    fn from(value: SideState) -> Self {
+        match value {
+            SideState::Changed { state, data } => ItemSource {
+                state,
+                data: Some(data),
+            },
+            SideState::Unchanged { state } => ItemSource { state, data: None },
         }
     }
 }

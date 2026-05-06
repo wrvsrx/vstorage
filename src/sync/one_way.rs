@@ -124,7 +124,7 @@ impl OneWaySync {
             (Some(a), None) => {
                 let name = resource_name(&a.state().version.href);
                 Some(ItemOp::Write(WriteItem {
-                    source: a.into_item_source(),
+                    source: a.into(),
                     target_side: Side::B,
                     storage_write: StorageWrite::Create {
                         collection: mapping.b().href().clone(),
@@ -158,7 +158,7 @@ impl OneWaySync {
                     }))
                 } else {
                     Some(ItemOp::Write(WriteItem {
-                        source: a.into_item_source(),
+                        source: a.into(),
                         target_side: Side::B,
                         storage_write: StorageWrite::Update { target: b.into() },
                         status_write: StatusWrite::Insert,
@@ -190,7 +190,7 @@ impl OneWaySync {
             (Some(a), None) => {
                 let name = resource_name(&a.state().version.href);
                 Some(ItemOp::Write(WriteItem {
-                    source: a.into_item_source(),
+                    source: a.into(),
                     target_side: Side::B,
                     storage_write: StorageWrite::Create {
                         collection: mapping.b().href().clone(),
@@ -231,7 +231,7 @@ impl OneWaySync {
                     let old: StatusVersions = status.into();
                     let target = old.b.clone();
                     Some(ItemOp::Write(WriteItem {
-                        source: a.into_item_source(),
+                        source: a.into(),
                         target_side: Side::B,
                         storage_write: StorageWrite::Update { target },
                         status_write: StatusWrite::Update { old },
@@ -261,7 +261,7 @@ impl OneWaySync {
                 SideState::Unchanged { .. } | SideState::Changed { .. },
                 SideState::Changed { state: b_state, .. },
             ) => Some(ItemOp::Write(WriteItem {
-                source: a.into_item_source(),
+                source: a.into(),
                 target_side: Side::B,
                 storage_write: StorageWrite::Update {
                     target: b_state.version,
@@ -275,7 +275,7 @@ impl OneWaySync {
                 let old: StatusVersions = status.into();
                 let target = old.b.clone();
                 Some(ItemOp::Write(WriteItem {
-                    source: a.into_item_source(),
+                    source: a.into(),
                     target_side: Side::B,
                     storage_write: StorageWrite::Update { target },
                     status_write: StatusWrite::Update { old },

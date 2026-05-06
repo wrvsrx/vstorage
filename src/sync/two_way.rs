@@ -171,7 +171,7 @@ impl TwoWaySync {
             (Some(a), None) => {
                 let name = resource_name(&a.state().version.href);
                 ItemOp::Write(WriteItem {
-                    source: a.into_item_source(),
+                    source: a.into(),
                     target_side: Side::B,
                     storage_write: StorageWrite::Create {
                         collection: mapping.b().href().clone(),
@@ -185,7 +185,7 @@ impl TwoWaySync {
             (None, Some(b)) => {
                 let name = resource_name(&b.state().version.href);
                 ItemOp::Write(WriteItem {
-                    source: b.into_item_source(),
+                    source: b.into(),
                     target_side: Side::A,
                     storage_write: StorageWrite::Create {
                         collection: mapping.a().href().clone(),
@@ -286,7 +286,7 @@ impl TwoWaySync {
                 );
                 let name = resource_name(&a.state().version.href);
                 ItemOp::Write(WriteItem {
-                    source: a.into_item_source(),
+                    source: a.into(),
                     target_side: absent_side,
                     storage_write: StorageWrite::Create {
                         collection: mapping.for_side(absent_side).href().clone(),
@@ -342,7 +342,7 @@ impl TwoWaySync {
             (a @ SideState::Changed { .. }, SideState::Unchanged { .. }) => {
                 let target = old.b.clone();
                 Some(ItemOp::Write(WriteItem {
-                    source: a.into_item_source(),
+                    source: a.into(),
                     target_side: Side::B,
                     storage_write: StorageWrite::Update { target },
                     status_write: StatusWrite::Update { old },
@@ -353,7 +353,7 @@ impl TwoWaySync {
             (SideState::Unchanged { .. }, b @ SideState::Changed { .. }) => {
                 let target = old.a.clone();
                 Some(ItemOp::Write(WriteItem {
-                    source: b.into_item_source(),
+                    source: b.into(),
                     target_side: Side::A,
                     storage_write: StorageWrite::Update { target },
                     status_write: StatusWrite::Update { old },
