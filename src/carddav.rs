@@ -238,16 +238,14 @@ impl<C: HttpClient> Storage for CardDavStorage<C> {
         Ok((Item::from(content.data), content.etag.into()))
     }
 
-    async fn get_many_items(&self, hrefs: &[&str]) -> Result<Vec<FetchedItem>> {
+    async fn get_many_items(&self, hrefs: Vec<Href>) -> Result<Vec<FetchedItem>> {
         // TODO: use generics for CalDavClient+CardDavClient and make this method generic too.
         let Some(first_href) = hrefs.first() else {
             return Ok(Vec::new());
         };
-        let collection_href = collection_href_for_item(first_href)?;
+        let collection_href = collection_href_for_item(first_href)?.to_owned();
         self.client
-            .request(
-                GetAddressBookResources::new(collection_href).with_hrefs(hrefs.iter().copied()),
-            )
+            .request(GetAddressBookResources::new(&collection_href).with_hrefs(hrefs))
             .await
             .map_err(|e| ErrorKind::Uncategorised.error(e))?
             .resources
@@ -268,8 +266,8 @@ impl<C: HttpClient> Storage for CardDavStorage<C> {
 
     async fn get_all_items(&self, collection_href: &str) -> Result<Vec<FetchedItem>> {
         let list = self.list_items(collection_href).await?;
-        let hrefs = list.iter().map(|i| i.href.as_str()).collect::<Vec<_>>();
-        self.get_many_items(&hrefs).await
+        let hrefs = list.into_iter().map(|i| i.href).collect::<Vec<_>>();
+        self.get_many_items(hrefs).await
     }
 
     async fn create_item(

@@ -96,17 +96,20 @@ pub trait Storage: Sync + Send {
     ///
     /// All requested items MUST belong to the same collection.
     ///
+    /// The returned `FetchedItem` instances shall typically have the same `Href` instances passed
+    /// as input.
+    ///
     /// # Note for implementers
     ///
     /// The default implementation is usually not optimal, and implementations of this trait should
     /// override it.
-    async fn get_many_items(&self, hrefs: &[&str]) -> Result<Vec<FetchedItem>> {
+    async fn get_many_items(&self, hrefs: Vec<Href>) -> Result<Vec<FetchedItem>> {
         // TODO: should run concurrency (requires storage implementations to handle throughput).
         let mut items = Vec::with_capacity(hrefs.len());
         for href in hrefs {
-            let item = self.get_item(href).await?;
+            let item = self.get_item(&href).await?;
             items.push(FetchedItem {
-                href: (*href).to_owned(),
+                href,
                 item: item.0,
                 etag: item.1,
             });

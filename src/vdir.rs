@@ -196,14 +196,12 @@ impl Storage for VdirStorage {
         Ok((item, etag))
     }
 
-    async fn get_many_items(&self, hrefs: &[&str]) -> Result<Vec<FetchedItem>> {
+    async fn get_many_items(&self, hrefs: Vec<Href>) -> Result<Vec<FetchedItem>> {
         futures_util::stream::iter(hrefs)
             .then(|href| async move {
-                self.get_item(href).await.map(|(item, etag)| FetchedItem {
-                    href: String::from(*href),
-                    item,
-                    etag,
-                })
+                self.get_item(&href)
+                    .await
+                    .map(|(item, etag)| FetchedItem { href, item, etag })
             })
             .try_collect()
             .await
@@ -524,7 +522,7 @@ mod tests {
     };
 
     use crate::{
-        CollectionId, ErrorKind,
+        CollectionId, ErrorKind, Href,
         base::{CreateItemOptions, Item, Storage},
         property::Property,
         vdir::{ItemKind, VdirStorage, build_collection_path, build_item_path},
@@ -585,7 +583,10 @@ mod tests {
         let (_item, etag) = storage.get_item("one/item.ics").await.unwrap();
         // Nothing to assert here.
 
-        let many_items = storage.get_many_items(&["one/item.ics"]).await.unwrap();
+        let many_items = storage
+            .get_many_items(vec![Href::from("one/item.ics")])
+            .await
+            .unwrap();
         assert_eq!(many_items.len(), 1);
         assert_eq!(many_items[0].href, "one/item.ics");
 

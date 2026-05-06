@@ -409,14 +409,14 @@ where
         Ok((item, Etag::from(record.state)))
     }
 
-    async fn get_many_items(&self, hrefs: &[&str]) -> Result<Vec<FetchedItem>> {
+    async fn get_many_items(&self, hrefs: Vec<Href>) -> Result<Vec<FetchedItem>> {
         if hrefs.is_empty() {
             return Ok(Vec::new());
         }
 
         // Group hrefs by collection.
         let mut collections: HashMap<&str, Vec<&str>> = HashMap::new();
-        for href in hrefs {
+        for href in &hrefs {
             let (collection_id, object_id) = parse_item_href(href)?;
             collections
                 .entry(collection_id)

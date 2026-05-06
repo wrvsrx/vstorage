@@ -71,7 +71,7 @@ impl<S: Storage> Storage for ReadOnlyStorage<S> {
         self.0.get_item(href).await
     }
 
-    async fn get_many_items(&self, hrefs: &[&str]) -> Result<Vec<FetchedItem>> {
+    async fn get_many_items(&self, hrefs: Vec<Href>) -> Result<Vec<FetchedItem>> {
         self.0.get_many_items(hrefs).await
     }
 

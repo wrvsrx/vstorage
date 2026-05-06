@@ -215,7 +215,7 @@ impl<C: HttpClient + Clone> Storage for WebCalStorage<C> {
     ///
     /// Note that, due to the nature of webcal, the whole collection needs to be retrieved. It is
     /// generally best to use [`WebCalStorage::get_all_items`] instead.
-    async fn get_many_items(&self, hrefs: &[&str]) -> Result<Vec<FetchedItem>> {
+    async fn get_many_items(&self, hrefs: Vec<Href>) -> Result<Vec<FetchedItem>> {
         let raw = self.fetch_raw(&self.url).await?;
 
         // TODO: it would be best if the parser could operate on a stream, although that might
@@ -226,7 +226,7 @@ impl<C: HttpClient + Clone> Storage for WebCalStorage<C> {
             .iter()
             .filter_map(|c| {
                 let item = Item::from(c.to_string());
-                if hrefs.contains(&(item.ident().as_ref())) {
+                if hrefs.contains(&item.ident()) {
                     Some(Ok(FetchedItem {
                         href: item.ident(),
                         etag: item.hash().to_string().into(),
@@ -354,8 +354,8 @@ mod test {
             assert_eq!(etag, item_ver.etag);
         }
 
-        let hrefs: Vec<&str> = item_vers.iter().map(|r| r.href.as_ref()).collect();
-        let many = storage.get_many_items(&hrefs.clone()).await.unwrap();
+        let hrefs: Vec<Href> = item_vers.iter().map(|r| r.href.clone()).collect();
+        let many = storage.get_many_items(hrefs.clone()).await.unwrap();
 
         assert_eq!(many.len(), hrefs.len());
         assert_eq!(many.len(), item_vers.len());

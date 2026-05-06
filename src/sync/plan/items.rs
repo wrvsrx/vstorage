@@ -123,8 +123,7 @@ async fn items_via_list(
             to_prefetch.push(item_ver.href);
         }
 
-        let to_prefetch = to_prefetch.iter().map(String::as_str).collect::<Vec<_>>();
-        storage.get_many_items(&to_prefetch).await?
+        storage.get_many_items(to_prefetch).await?
     } else {
         match storage.get_all_items(collection).await {
             Ok(i) => i,
@@ -153,8 +152,7 @@ async fn items_via_synctoken(
     };
 
     if !changes.changed.is_empty() {
-        let hrefs: Vec<&str> = changes.changed.iter().map(Href::as_str).collect();
-        let fetched = storage.get_many_items(&hrefs).await?;
+        let fetched = storage.get_many_items(changes.changed.clone()).await?;
         result
             .items
             .extend(fetched.into_iter().map(SideState::from_fetched));

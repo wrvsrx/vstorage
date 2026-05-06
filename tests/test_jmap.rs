@@ -17,6 +17,7 @@ mod jmap_tests {
     use tokio::sync::{Mutex, MutexGuard};
     use tokio::time::sleep;
     use tower_http::auth::AddAuthorization;
+    use vstorage::Href;
     use vstorage::ItemKind;
     use vstorage::base::{CreateItemOptions, Storage};
     use vstorage::caldav::{CalDavStorage, CollectionIdSegment};
@@ -537,8 +538,8 @@ mod jmap_tests {
         }
 
         // Test get_many_items
-        let hrefs: Vec<&str> = item_versions.iter().map(|iv| iv.href.as_str()).collect();
-        let fetched_items = storage.get_many_items(&hrefs).await.unwrap();
+        let hrefs: Vec<Href> = item_versions.iter().map(|iv| iv.href.clone()).collect();
+        let fetched_items = storage.get_many_items(hrefs).await.unwrap();
 
         assert_eq!(fetched_items.len(), 5, "Should fetch all 5 items");
 
