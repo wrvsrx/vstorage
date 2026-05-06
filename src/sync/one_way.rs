@@ -34,13 +34,13 @@ impl Mode for OneWaySync {
         let on_complete_handle = on_complete.map(DeletionBarrier::completion_handle);
 
         match previous {
-            None => Self::plan_new_item(
+            None => Some(Self::plan_new_item(
                 side_a,
                 side_b,
                 mapping,
                 mapping_uid_source,
                 on_complete_handle,
-            ),
+            )),
             Some(status) => {
                 Self::plan_existing_item(side_a, side_b, status, mapping, on_complete_handle)
             }
@@ -118,12 +118,12 @@ impl OneWaySync {
         mapping: &Arc<ResolvedMapping>,
         mapping_uid_source: MappingUidSource,
         on_complete: Option<DeletionCompletionHandle>,
-    ) -> Option<ItemOp> {
+    ) -> ItemOp {
         match (side_a, side_b) {
-            (None, None) => None, // Item does not exist anywhere.
+            (None, None) => unreachable!("item does not exist anywhere"),
             (Some(a), None) => {
                 let name = resource_name(&a.state().version.href);
-                Some(ItemOp::Write(WriteItem {
+                ItemOp::Write(WriteItem {
                     source: a.into(),
                     target_side: Side::B,
                     storage_write: StorageWrite::Create {
@@ -133,18 +133,18 @@ impl OneWaySync {
                     status_write: StatusWrite::Insert,
                     mapping_uid: mapping_uid_source,
                     on_complete,
-                }))
+                })
             }
-            (None, Some(b)) => Some(ItemOp::Delete(DeleteItem {
+            (None, Some(b)) => ItemOp::Delete(DeleteItem {
                 uid: b.state().uid.clone(),
                 target: b.into(),
                 side: Side::B,
                 mapping_uid: mapping_uid_source,
                 on_complete,
-            })),
+            }),
             (Some(a), Some(b)) => {
                 if a.state().hash == b.state().hash {
-                    Some(ItemOp::StatusOnly(StatusOnly {
+                    ItemOp::StatusOnly(StatusOnly {
                         action: StatusAction::Insert {
                             uid: a.state().uid.clone(),
                             hash: a.state().hash.clone(),
@@ -155,16 +155,16 @@ impl OneWaySync {
                         },
                         mapping_uid: mapping_uid_source,
                         on_complete,
-                    }))
+                    })
                 } else {
-                    Some(ItemOp::Write(WriteItem {
+                    ItemOp::Write(WriteItem {
                         source: a.into(),
                         target_side: Side::B,
                         storage_write: StorageWrite::Update { target: b.into() },
                         status_write: StatusWrite::Insert,
                         mapping_uid: mapping_uid_source,
                         on_complete,
-                    }))
+                    })
                 }
             }
         }
