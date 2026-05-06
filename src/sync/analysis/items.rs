@@ -18,7 +18,7 @@ pub struct ItemWithData {
     pub data: Item,
 }
 
-/// Item with optional data (may need fetching).
+/// Source data for copying an item onto the other side.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemSource {
     /// Metadata and state for this item.
