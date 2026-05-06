@@ -170,11 +170,12 @@ impl SideState {
             Self::Unchanged { state } => ItemSource { state, data: None },
         }
     }
+}
 
-    /// Convert to `ItemVersion` without copying.
-    #[must_use]
-    pub fn into_item_ver(self) -> ItemVersion {
-        match self {
+impl From<SideState> for ItemVersion {
+    /// Convert from `SideState` without copying.
+    fn from(value: SideState) -> Self {
+        match value {
             SideState::Changed { state, .. } | SideState::Unchanged { state } => state.version,
         }
     }

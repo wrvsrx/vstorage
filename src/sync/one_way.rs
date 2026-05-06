@@ -203,7 +203,7 @@ impl OneWaySync {
             }
             ExistingItemPresence::OnlyB { b } => Some(ItemOp::Delete(DeleteItem {
                 uid: b.state().uid.clone(),
-                target: b.into_item_ver(),
+                target: b.into(),
                 side: Side::B,
                 mapping_uid,
                 on_complete,
