@@ -13,8 +13,8 @@ use crate::{
     ErrorKind,
     property::Property,
     sync::{
-        analysis::ResolvedMapping,
         declare::StoragePair,
+        mapping::ResolvedMapping,
         mode::Mode,
         operation::PropertyOp,
         ordering::DeletionBarrier,

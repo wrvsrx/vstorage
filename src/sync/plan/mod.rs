@@ -5,7 +5,6 @@
 //! Plan for a synchronisation.
 //!
 //! Handles the generation of synchronisation operations.
-//! See also: [`crate::sync::analysis`].
 
 mod collection;
 pub(crate) mod items;

@@ -9,6 +9,8 @@ use log::warn;
 use crate::{
     property::Property,
     sync::{
+        items::{ItemWithData, SideState},
+        mapping::ResolvedMapping,
         mode::Mode,
         operation::StatusAction,
         status::{ItemPairStatus, StatusVersions},
@@ -16,7 +18,6 @@ use crate::{
 };
 
 use super::{
-    analysis::{ItemWithData, ResolvedMapping, SideState},
     conflict::ConflictInfo,
     operation::{
         DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, StatusWrite,

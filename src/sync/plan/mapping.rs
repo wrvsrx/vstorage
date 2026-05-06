@@ -13,8 +13,8 @@ use crate::{
     base::Storage,
     disco::{DiscoveredCollection, Discovery},
     sync::{
-        analysis::{ResolvedCollection, ResolvedMapping},
         declare::{CollectionDescription, StoragePair, SyncedCollection},
+        mapping::{ResolvedCollection, ResolvedMapping},
         status::Side,
     },
 };

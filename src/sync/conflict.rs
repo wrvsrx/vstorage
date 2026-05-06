@@ -10,7 +10,8 @@ use crate::{
     Href,
     property::Property,
     sync::{
-        analysis::{ItemWithData, ResolvedMapping},
+        items::ItemWithData,
+        mapping::ResolvedMapping,
         operation::{
             ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusWrite, StorageWrite,
             WriteItem,

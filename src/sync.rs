@@ -24,11 +24,12 @@
 //!
 //! [orig]: https://unterwaditzer.net/2016/sync-algorithm.html
 
-pub mod analysis;
 pub mod conflict;
 pub mod declare;
 mod error;
 pub mod execute;
+pub mod items;
+pub mod mapping;
 mod mode;
 mod one_way;
 pub mod operation;

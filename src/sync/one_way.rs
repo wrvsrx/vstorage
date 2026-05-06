@@ -6,11 +6,13 @@ use std::sync::Arc;
 
 use crate::{
     property::Property,
-    sync::{mode::Mode, operation::StatusAction, status::StatusVersions},
+    sync::{
+        items::SideState, mapping::ResolvedMapping, mode::Mode, operation::StatusAction,
+        status::StatusVersions,
+    },
 };
 
 use super::{
-    analysis::{ResolvedMapping, SideState},
     operation::{
         DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, StatusWrite,
         StorageWrite, WriteItem, resource_name,

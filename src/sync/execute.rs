@@ -20,8 +20,8 @@ use crate::{
 };
 
 use super::{
-    analysis::ResolvedMapping,
     error::SyncError,
+    mapping::ResolvedMapping,
     operation::{CollectionOp, ItemOp, Operation, PropertyOp, PropertyOpKind},
     plan::PlanError,
     status::{MappingUid, Side, StatusDatabase, StatusError},

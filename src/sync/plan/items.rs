@@ -12,7 +12,7 @@ use crate::{
     ErrorKind, Href,
     base::{CollectionChanges, Storage},
     sync::{
-        analysis::SideState,
+        items::SideState,
         status::{ItemState, MappingUid, Side, StatusDatabase},
     },
 };

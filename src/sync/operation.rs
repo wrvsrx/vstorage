@@ -13,8 +13,9 @@ use crate::{
     base::{ItemHash, ItemVersion},
     property::Property,
     sync::{
-        analysis::{ItemSource, ResolvedMapping},
         conflict::ConflictInfo,
+        items::ItemSource,
+        mapping::ResolvedMapping,
         ordering::{
             CompletionDroppedError, CompletionHandle, DeletionCompletionHandle, DeletionWaitHandle,
             WaitHandle,

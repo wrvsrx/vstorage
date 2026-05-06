@@ -10,7 +10,8 @@
 use std::sync::Arc;
 
 use super::{
-    analysis::{ResolvedMapping, SideState},
+    items::SideState,
+    mapping::ResolvedMapping,
     operation::{ItemOp, MappingUidSource, PropertyOp},
     ordering::DeletionBarrier,
     status::{ItemPairStatus, MappingUid},

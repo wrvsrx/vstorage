@@ -9,8 +9,9 @@ use std::sync::Arc;
 
 use log::warn;
 
+use crate::sync::items::SideState;
+use crate::sync::mapping::ResolvedMapping;
 use crate::sync::{
-    analysis::{ResolvedMapping, SideState},
     declare::{OnDelete, OnEmpty, StoragePair},
     mode::Mode,
     operation::{CollectionOp, MappingUidSource, Operation, PropertyOp},

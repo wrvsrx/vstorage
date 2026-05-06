@@ -9,9 +9,9 @@ use std::sync::Arc;
 use futures_util::stream::{Stream, StreamExt};
 
 use crate::sync::{
-    analysis::ResolvedMapping,
     conflict::ConflictResolver,
     declare::StoragePair,
+    mapping::ResolvedMapping,
     operation::{ItemOp, Operation, PropertyOp, PropertyOpKind},
     status::{MappingUid, StatusDatabase},
 };
