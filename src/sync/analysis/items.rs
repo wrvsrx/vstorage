@@ -5,8 +5,8 @@
 //! Item analysis types.
 
 use crate::{
-    base::{FetchedItem, Item, ItemHash, ItemVersion},
-    sync::status::{ItemState, StatusVersions},
+    base::{FetchedItem, Item, ItemVersion},
+    sync::status::ItemState,
 };
 
 /// Item state with data present.
@@ -101,37 +101,6 @@ impl From<SideState> for ItemSource {
                 data: Some(data),
             },
             SideState::Unchanged { state } => ItemSource { state, data: None },
-        }
-    }
-}
-
-/// Actions that only affect the status database.
-#[derive(PartialEq, Debug, Clone)]
-pub enum StatusAction {
-    /// Item is new and identical on both sides.
-    Insert {
-        uid: String,
-        hash: ItemHash,
-        versions: StatusVersions,
-    },
-    /// Item has changed on both sides but remains in sync.
-    Update {
-        hash: ItemHash,
-        old: StatusVersions,
-        new: StatusVersions,
-    },
-    /// Item is gone from both sides but still present in status db.
-    Clear { uid: String },
-}
-
-impl std::fmt::Display for StatusAction {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            StatusAction::Insert { uid, .. } => write!(f, "save to status (uid: {uid})"),
-            StatusAction::Update { old, .. } => {
-                write!(f, "update in status (a.href: {})", old.a.href)
-            }
-            StatusAction::Clear { uid } => write!(f, "clear from status (uid: {uid})"),
         }
     }
 }

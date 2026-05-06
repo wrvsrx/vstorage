@@ -4,10 +4,10 @@
 
 use std::sync::Arc;
 
-use crate::sync::{mode::Mode, status::StatusVersions};
+use crate::sync::{mode::Mode, operation::StatusAction, status::StatusVersions};
 
 use super::{
-    analysis::{PropertyChange, ResolvedMapping, SideState, StatusAction},
+    analysis::{PropertyChange, ResolvedMapping, SideState},
     operation::{
         DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, StatusWrite,
         StorageWrite, WriteItem, resource_name,

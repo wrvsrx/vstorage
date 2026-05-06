@@ -14,13 +14,13 @@ use crate::{
     base::{CreateItemOptions, ItemVersion, Storage},
     disco::DiscoveredCollection,
     sync::{
-        operation::{DeleteItem, StatusOnly, StatusWrite, StorageWrite, WriteItem},
+        operation::{DeleteItem, StatusAction, StatusOnly, StatusWrite, StorageWrite, WriteItem},
         ordering::CompletionDroppedError,
     },
 };
 
 use super::{
-    analysis::{ResolvedMapping, StatusAction},
+    analysis::ResolvedMapping,
     error::SyncError,
     operation::{CollectionOp, ItemOp, Operation, PropertyOp, PropertyOpKind},
     plan::PlanError,

@@ -10,10 +10,10 @@ use std::sync::Arc;
 
 use crate::{
     Href,
-    base::ItemVersion,
+    base::{ItemHash, ItemVersion},
     property::Property,
     sync::{
-        analysis::{ItemSource, ResolvedMapping, StatusAction},
+        analysis::{ItemSource, ResolvedMapping},
         conflict::ConflictInfo,
         ordering::{
             CompletionDroppedError, CompletionHandle, DeletionCompletionHandle, DeletionWaitHandle,
@@ -282,6 +282,37 @@ impl ItemOp {
             ItemOp::Delete(inner) => inner.mapping_uid.clone(),
             ItemOp::StatusOnly(inner) => inner.mapping_uid.clone(),
             ItemOp::Conflict { mapping_uid, .. } => mapping_uid.clone(),
+        }
+    }
+}
+
+/// Actions that only affect the status database.
+#[derive(PartialEq, Debug, Clone)]
+pub enum StatusAction {
+    /// Item is new and identical on both sides.
+    Insert {
+        uid: String,
+        hash: ItemHash,
+        versions: StatusVersions,
+    },
+    /// Item has changed on both sides but remains in sync.
+    Update {
+        hash: ItemHash,
+        old: StatusVersions,
+        new: StatusVersions,
+    },
+    /// Item is gone from both sides but still present in status db.
+    Clear { uid: String },
+}
+
+impl std::fmt::Display for StatusAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StatusAction::Insert { uid, .. } => write!(f, "save to status (uid: {uid})"),
+            StatusAction::Update { old, .. } => {
+                write!(f, "update in status (a.href: {})", old.a.href)
+            }
+            StatusAction::Clear { uid } => write!(f, "clear from status (uid: {uid})"),
         }
     }
 }
