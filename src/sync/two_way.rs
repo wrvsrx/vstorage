@@ -261,16 +261,16 @@ impl TwoWaySync {
         let absent_side = present_side.opposite();
 
         match present {
-            a @ SideState::Changed { .. } if a.state().hash != status.hash => {
+            present @ SideState::Changed { .. } if present.state().hash != status.hash => {
                 warn!(
                     "Item deleted in {} but changed in {}: {}.",
                     absent_side,
                     present_side,
-                    a.state().uid
+                    present.state().uid
                 );
-                let name = resource_name(&a.state().version.href);
+                let name = resource_name(&present.state().version.href);
                 ItemOp::Write(WriteItem {
-                    source: a.into(),
+                    source: present.into(),
                     target_side: absent_side,
                     storage_write: StorageWrite::Create {
                         collection: mapping.for_side(absent_side).href().clone(),
