@@ -7,16 +7,13 @@ use std::sync::Arc;
 use crate::sync::{mode::Mode, status::StatusVersions};
 
 use super::{
-    analysis::{
-        ExistingItem, ExistingItemPresence, ItemAnalysis, ItemSource, NewItem, PropertyChange,
-        ResolvedMapping, SideState, StatusAction,
-    },
+    analysis::{PropertyChange, ResolvedMapping, SideState, StatusAction},
     operation::{
         DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, StatusWrite,
         StorageWrite, WriteItem, resource_name,
     },
     ordering::{DeletionBarrier, DeletionCompletionHandle},
-    status::{MappingUid, Side},
+    status::{ItemPairStatus, MappingUid, Side},
 };
 
 /// One-way synchronisation mode (A -> B).
@@ -27,22 +24,25 @@ pub struct OneWaySync;
 impl Mode for OneWaySync {
     fn decide_item_action(
         &self,
-        analysis: ItemAnalysis,
+        side_a: Option<SideState>,
+        side_b: Option<SideState>,
+        previous: Option<ItemPairStatus>,
         mapping: &Arc<ResolvedMapping>,
         mapping_uid_source: MappingUidSource,
         on_complete: Option<&DeletionBarrier>,
     ) -> Option<ItemOp> {
         let on_complete_handle = on_complete.map(DeletionBarrier::completion_handle);
 
-        match analysis {
-            ItemAnalysis::New(new_item) => Some(Self::plan_new_item(
-                new_item,
+        match previous {
+            None => Self::plan_new_item(
+                side_a,
+                side_b,
                 mapping,
                 mapping_uid_source,
                 on_complete_handle,
-            )),
-            ItemAnalysis::Existing(existing) => {
-                Self::plan_existing_item(existing, mapping, on_complete_handle)
+            ),
+            Some(status) => {
+                Self::plan_existing_item(side_a, side_b, status, mapping, on_complete_handle)
             }
         }
     }
@@ -113,16 +113,18 @@ impl Mode for OneWaySync {
 impl OneWaySync {
     /// Plan operations for a new item (no previous status entry).
     fn plan_new_item(
-        item: NewItem,
+        side_a: Option<SideState>,
+        side_b: Option<SideState>,
         mapping: &Arc<ResolvedMapping>,
         mapping_uid_source: MappingUidSource,
         on_complete: Option<DeletionCompletionHandle>,
-    ) -> ItemOp {
-        match item {
-            NewItem::OnlyA { a } => {
-                let name = resource_name(&a.state.version.href);
-                ItemOp::Write(WriteItem {
-                    source: ItemSource::from(a),
+    ) -> Option<ItemOp> {
+        match (side_a, side_b) {
+            (None, None) => None, // Item does not exist anywhere.
+            (Some(a), None) => {
+                let name = resource_name(&a.state().version.href);
+                Some(ItemOp::Write(WriteItem {
+                    source: a.into_item_source(),
                     target_side: Side::B,
                     storage_write: StorageWrite::Create {
                         collection: mapping.b().href().clone(),
@@ -131,40 +133,38 @@ impl OneWaySync {
                     status_write: StatusWrite::Insert,
                     mapping_uid: mapping_uid_source,
                     on_complete,
-                })
+                }))
             }
-            NewItem::OnlyB { b } => ItemOp::Delete(DeleteItem {
-                uid: b.state.uid.clone(),
-                target: b.state.version,
+            (None, Some(b)) => Some(ItemOp::Delete(DeleteItem {
+                uid: b.state().uid.clone(),
+                target: b.into(),
                 side: Side::B,
                 mapping_uid: mapping_uid_source,
                 on_complete,
-            }),
-            NewItem::OnBoth { a, b } => {
-                if a.state.hash == b.state.hash {
-                    ItemOp::StatusOnly(StatusOnly {
+            })),
+            (Some(a), Some(b)) => {
+                if a.state().hash == b.state().hash {
+                    Some(ItemOp::StatusOnly(StatusOnly {
                         action: StatusAction::Insert {
-                            uid: a.state.uid.clone(),
-                            hash: a.state.hash.clone(),
+                            uid: a.state().uid.clone(),
+                            hash: a.state().hash.clone(),
                             versions: StatusVersions {
-                                a: a.state.version,
-                                b: b.state.version,
+                                a: a.into(),
+                                b: b.into(),
                             },
                         },
                         mapping_uid: mapping_uid_source,
                         on_complete,
-                    })
+                    }))
                 } else {
-                    ItemOp::Write(WriteItem {
-                        source: ItemSource::from(a),
+                    Some(ItemOp::Write(WriteItem {
+                        source: a.into_item_source(),
                         target_side: Side::B,
-                        storage_write: StorageWrite::Update {
-                            target: b.state.version,
-                        },
+                        storage_write: StorageWrite::Update { target: b.into() },
                         status_write: StatusWrite::Insert,
                         mapping_uid: mapping_uid_source,
                         on_complete,
-                    })
+                    }))
                 }
             }
         }
@@ -172,22 +172,22 @@ impl OneWaySync {
 
     /// Plan operations for an existing item (has previous status entry).
     /// One-way sync: A always wins.
-    #[allow(clippy::too_many_lines)]
     fn plan_existing_item(
-        item: ExistingItem,
+        side_a: Option<SideState>,
+        side_b: Option<SideState>,
+        status: ItemPairStatus,
         mapping: &Arc<ResolvedMapping>,
         on_complete: Option<DeletionCompletionHandle>,
     ) -> Option<ItemOp> {
-        let mapping_uid = MappingUidSource::Immediate(item.mapping_uid());
-        let status = item.status;
+        let mapping_uid = MappingUidSource::Immediate(status.mapping_uid);
 
-        match item.current {
-            ExistingItemPresence::OnNeither => Some(ItemOp::StatusOnly(StatusOnly {
+        match (side_a, side_b) {
+            (None, None) => Some(ItemOp::StatusOnly(StatusOnly {
                 action: StatusAction::Clear { uid: status.uid },
                 mapping_uid,
                 on_complete,
             })),
-            ExistingItemPresence::OnlyA { a } => {
+            (Some(a), None) => {
                 let name = resource_name(&a.state().version.href);
                 Some(ItemOp::Write(WriteItem {
                     source: a.into_item_source(),
@@ -201,63 +201,33 @@ impl OneWaySync {
                     on_complete,
                 }))
             }
-            ExistingItemPresence::OnlyB { b } => Some(ItemOp::Delete(DeleteItem {
+            (None, Some(b)) => Some(ItemOp::Delete(DeleteItem {
                 uid: b.state().uid.clone(),
                 target: b.into(),
                 side: Side::B,
                 mapping_uid,
                 on_complete,
             })),
-            ExistingItemPresence::OnBoth { a, b } => match (a, b) {
-                // A unchanged, B unchanged: no-op if B version matches status
-                (a @ SideState::Unchanged { .. }, SideState::Unchanged { state: b }) => {
-                    if b.version == status.b {
-                        None
-                    } else {
-                        let old: StatusVersions = status.into();
-                        let target = old.b.clone();
-                        Some(ItemOp::Write(WriteItem {
-                            source: a.into_item_source(),
-                            target_side: Side::B,
-                            storage_write: StorageWrite::Update { target },
-                            status_write: StatusWrite::Update { old },
-                            mapping_uid,
-                            on_complete,
-                        }))
-                    }
-                }
+            (Some(a), Some(b)) => {
+                Self::plan_existing_on_both(a, b, status, mapping_uid, on_complete)
+            }
+        }
+    }
 
-                // A changed, same hash as B: status-only update
-                (
-                    SideState::Changed { state: a, .. },
-                    SideState::Changed { state: b, .. } | SideState::Unchanged { state: b },
-                ) if a.hash == b.hash => Some(ItemOp::StatusOnly(StatusOnly {
-                    action: StatusAction::Update {
-                        hash: a.hash.clone(),
-                        old: status.into(),
-                        new: StatusVersions {
-                            a: a.version,
-                            b: b.version,
-                        },
-                    },
-                    mapping_uid,
-                    on_complete,
-                })),
-
-                // B changed: overwrite B with A.
-                (
-                    a @ (SideState::Unchanged { .. } | SideState::Changed { .. }),
-                    SideState::Changed { state: b, .. },
-                ) => Some(ItemOp::Write(WriteItem {
-                    source: a.into_item_source(),
-                    target_side: Side::B,
-                    storage_write: StorageWrite::Update { target: b.version },
-                    status_write: StatusWrite::Update { old: status.into() },
-                    mapping_uid,
-                    on_complete,
-                })),
-
-                (a @ SideState::Changed { .. }, SideState::Unchanged { .. }) => {
+    /// Plan for item existing on both sides with status.
+    fn plan_existing_on_both(
+        a: SideState,
+        b: SideState,
+        status: ItemPairStatus,
+        mapping_uid: MappingUidSource,
+        on_complete: Option<DeletionCompletionHandle>,
+    ) -> Option<ItemOp> {
+        match (&a, b) {
+            // A unchanged, B unchanged: no-op if B version matches status
+            (SideState::Unchanged { .. }, SideState::Unchanged { state: b_state }) => {
+                if b_state.version == status.b {
+                    None
+                } else {
                     let old: StatusVersions = status.into();
                     let target = old.b.clone();
                     Some(ItemOp::Write(WriteItem {
@@ -269,7 +239,50 @@ impl OneWaySync {
                         on_complete,
                     }))
                 }
-            },
+            }
+            // A changed, same hash as B: status-only update
+            (
+                SideState::Changed { state: a_state, .. },
+                SideState::Changed { state: b_state, .. } | SideState::Unchanged { state: b_state },
+            ) if a_state.hash == b_state.hash => Some(ItemOp::StatusOnly(StatusOnly {
+                action: StatusAction::Update {
+                    hash: a_state.hash.clone(),
+                    old: status.into(),
+                    new: StatusVersions {
+                        a: a_state.version.clone(),
+                        b: b_state.version,
+                    },
+                },
+                mapping_uid,
+                on_complete,
+            })),
+            // B changed: overwrite B with A
+            (
+                SideState::Unchanged { .. } | SideState::Changed { .. },
+                SideState::Changed { state: b_state, .. },
+            ) => Some(ItemOp::Write(WriteItem {
+                source: a.into_item_source(),
+                target_side: Side::B,
+                storage_write: StorageWrite::Update {
+                    target: b_state.version,
+                },
+                status_write: StatusWrite::Update { old: status.into() },
+                mapping_uid,
+                on_complete,
+            })),
+            // A changed, B unchanged (different hash)
+            (SideState::Changed { .. }, SideState::Unchanged { .. }) => {
+                let old: StatusVersions = status.into();
+                let target = old.b.clone();
+                Some(ItemOp::Write(WriteItem {
+                    source: a.into_item_source(),
+                    target_side: Side::B,
+                    storage_write: StorageWrite::Update { target },
+                    status_write: StatusWrite::Update { old },
+                    mapping_uid,
+                    on_complete,
+                }))
+            }
         }
     }
 }

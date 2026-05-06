@@ -10,10 +10,10 @@
 use std::sync::Arc;
 
 use super::{
-    analysis::{ItemAnalysis, PropertyChange, ResolvedMapping},
+    analysis::{PropertyChange, ResolvedMapping, SideState},
     operation::{ItemOp, MappingUidSource, PropertyOp},
     ordering::DeletionBarrier,
-    status::MappingUid,
+    status::{ItemPairStatus, MappingUid},
 };
 
 /// Mode of operation for deciding which synchronisation operations to perform.
@@ -21,12 +21,14 @@ use super::{
 /// Separates the decision-making logic from state comparison. Different implementations can
 /// provide different synchronisation behaviors (two-way, one-way, etc.).
 pub trait Mode: Send + Sync {
-    /// Decide which item operation to perform based on analysed item state.
+    /// Decide which item operation to perform based on item state.
     ///
     /// Returns `None` if no operation is needed.
     fn decide_item_action(
         &self,
-        analysis: ItemAnalysis,
+        side_a: Option<SideState>,
+        side_b: Option<SideState>,
+        previous: Option<ItemPairStatus>,
         mapping: &Arc<ResolvedMapping>,
         mapping_uid_source: MappingUidSource,
         on_complete: Option<&DeletionBarrier>,

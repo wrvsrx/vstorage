@@ -12,9 +12,6 @@ mod items;
 mod mapping;
 mod properties;
 
-pub use items::{
-    ExistingItem, ExistingItemPresence, ItemAnalysis, ItemSource, ItemWithData, NewItem, SideState,
-    StatusAction,
-};
+pub use items::{ItemSource, ItemWithData, SideState, StatusAction};
 pub use mapping::{ResolvedCollection, ResolvedMapping};
 pub use properties::PropertyChange;

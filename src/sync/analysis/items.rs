@@ -6,7 +6,7 @@
 
 use crate::{
     base::{FetchedItem, Item, ItemHash, ItemVersion},
-    sync::status::{ItemPairStatus, ItemState, MappingUid, StatusVersions},
+    sync::status::{ItemState, StatusVersions},
 };
 
 /// Item state with data present.
@@ -36,76 +36,7 @@ impl From<ItemWithData> for ItemSource {
     }
 }
 
-/// Complete analysis of an item across both sides and status.
-///
-/// Encodes whether an item is new (never synced) or existing (previously synced).
-pub enum ItemAnalysis {
-    /// Item is new (no previous status entry).
-    New(NewItem),
-    /// Item exists in status (previously synchronized).
-    Existing(ExistingItem),
-}
-
-/// New item that has never been synchronized before.
-///
-/// Uses [`ItemWithData`] because data MUST be fetched; there's no status to
-/// compare etag, so we can't know if it's unchanged.
-pub enum NewItem {
-    /// New item exists only on side A.
-    OnlyA { a: ItemWithData },
-    /// New item exists only on side B.
-    OnlyB { b: ItemWithData },
-    /// New item exists on both sides (e.g., created independently).
-    OnBoth { a: ItemWithData, b: ItemWithData },
-}
-
-/// Existing item which was previously synchronized.
-pub struct ExistingItem {
-    /// The previous sync status (always present for existing items).
-    pub status: ItemPairStatus,
-    /// Current presence on each side.
-    pub current: ExistingItemPresence,
-}
-
-impl ExistingItem {
-    /// Create from current side states and status.
-    #[must_use]
-    pub fn new(
-        current_a: Option<SideState>,
-        current_b: Option<SideState>,
-        status: ItemPairStatus,
-    ) -> ExistingItem {
-        let current = match (current_a, current_b) {
-            (None, None) => ExistingItemPresence::OnNeither,
-            (Some(a), None) => ExistingItemPresence::OnlyA { a },
-            (None, Some(b)) => ExistingItemPresence::OnlyB { b },
-            (Some(a), Some(b)) => ExistingItemPresence::OnBoth { a, b },
-        };
-        ExistingItem { status, current }
-    }
-
-    /// Get the mapping UID from status.
-    #[must_use]
-    pub fn mapping_uid(&self) -> MappingUid {
-        self.status.mapping_uid
-    }
-}
-
-/// Current presence of an existing item on each side.
-///
-/// Uses [`SideState`] because data may be skipped if etag matched status.
-pub enum ExistingItemPresence {
-    /// Item deleted from both sides.
-    OnNeither,
-    /// Item exists only on side A (deleted from B).
-    OnlyA { a: SideState },
-    /// Item exists only on side B (deleted from A).
-    OnlyB { b: SideState },
-    /// Item exists on both sides.
-    OnBoth { a: SideState, b: SideState },
-}
-
-/// Current state of an item on one side (for existing items only).
+/// Current state of an item on one side.
 #[derive(Clone)]
 pub enum SideState {
     /// Item changed from status (data was fetched).

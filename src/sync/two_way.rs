@@ -12,10 +12,7 @@ use crate::sync::{
 };
 
 use super::{
-    analysis::{
-        ExistingItem, ExistingItemPresence, ItemAnalysis, ItemSource, ItemWithData, NewItem,
-        PropertyChange, ResolvedMapping, SideState, StatusAction,
-    },
+    analysis::{ItemWithData, PropertyChange, ResolvedMapping, SideState, StatusAction},
     conflict::ConflictInfo,
     operation::{
         DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, StatusWrite,
@@ -33,22 +30,25 @@ pub struct TwoWaySync;
 impl Mode for TwoWaySync {
     fn decide_item_action(
         &self,
-        analysis: ItemAnalysis,
+        side_a: Option<SideState>,
+        side_b: Option<SideState>,
+        previous: Option<ItemPairStatus>,
         mapping: &Arc<ResolvedMapping>,
         mapping_uid_source: MappingUidSource,
         on_complete: Option<&DeletionBarrier>,
     ) -> Option<ItemOp> {
         let on_complete_handle = on_complete.map(DeletionBarrier::completion_handle);
 
-        match analysis {
-            ItemAnalysis::New(item) => Some(Self::plan_new_item(
-                item,
+        match previous {
+            None => Some(Self::plan_new_item(
+                side_a,
+                side_b,
                 mapping,
                 mapping_uid_source,
                 on_complete_handle,
             )),
-            ItemAnalysis::Existing(existing) => {
-                Self::plan_existing_item(existing, mapping, on_complete_handle)
+            Some(status) => {
+                Self::plan_existing_item(side_a, side_b, status, mapping, on_complete_handle)
             }
         }
     }
@@ -157,17 +157,21 @@ impl Mode for TwoWaySync {
 
 impl TwoWaySync {
     /// Plan operations for a new item (no previous status entry).
+    ///
+    /// For new items, `SideState` shall always be `Changed` variant (data fetched).
     fn plan_new_item(
-        item: NewItem,
+        side_a: Option<SideState>,
+        side_b: Option<SideState>,
         mapping: &Arc<ResolvedMapping>,
         mapping_uid_source: MappingUidSource,
         on_complete: Option<DeletionCompletionHandle>,
     ) -> ItemOp {
-        match item {
-            NewItem::OnlyA { a } => {
-                let name = resource_name(&a.state.version.href);
+        match (side_a, side_b) {
+            (None, None) => unreachable!("item does not exist anywhere"),
+            (Some(a), None) => {
+                let name = resource_name(&a.state().version.href);
                 ItemOp::Write(WriteItem {
-                    source: ItemSource::from(a),
+                    source: a.into_item_source(),
                     target_side: Side::B,
                     storage_write: StorageWrite::Create {
                         collection: mapping.b().href().clone(),
@@ -178,10 +182,10 @@ impl TwoWaySync {
                     on_complete,
                 })
             }
-            NewItem::OnlyB { b } => {
-                let name = resource_name(&b.state.version.href);
+            (None, Some(b)) => {
+                let name = resource_name(&b.state().version.href);
                 ItemOp::Write(WriteItem {
-                    source: ItemSource::from(b),
+                    source: b.into_item_source(),
                     target_side: Side::A,
                     storage_write: StorageWrite::Create {
                         collection: mapping.a().href().clone(),
@@ -192,15 +196,15 @@ impl TwoWaySync {
                     on_complete,
                 })
             }
-            NewItem::OnBoth { a, b } => {
-                if a.state.hash == b.state.hash {
+            (Some(a), Some(b)) => {
+                if a.state().hash == b.state().hash {
                     ItemOp::StatusOnly(StatusOnly {
                         action: StatusAction::Insert {
-                            uid: a.state.uid.clone(),
-                            hash: a.state.hash.clone(),
+                            uid: a.state().uid.clone(),
+                            hash: a.state().hash.clone(),
                             versions: StatusVersions {
-                                a: a.state.version,
-                                b: b.state.version,
+                                a: a.into(),
+                                b: b.into(),
                             },
                         },
                         mapping_uid: mapping_uid_source,
@@ -209,8 +213,11 @@ impl TwoWaySync {
                 } else {
                     ItemOp::Conflict {
                         info: ConflictInfo {
-                            a,
-                            b,
+                            // FIXME: if we determined a conflict, we know data has been pre-fetched.
+                            a: a.into_item_with_data()
+                                .expect("must have fetched data for new item"),
+                            b: b.into_item_with_data()
+                                .expect("must have fetched data for new item"),
                             old: None,
                             collection_a: mapping.a().href().clone(),
                             collection_b: mapping.b().href().clone(),
@@ -226,36 +233,35 @@ impl TwoWaySync {
 
     /// Plan operations for an existing item (has previous status entry).
     fn plan_existing_item(
-        item: ExistingItem,
+        side_a: Option<SideState>,
+        side_b: Option<SideState>,
+        status: ItemPairStatus,
         mapping: &Arc<ResolvedMapping>,
         on_complete: Option<DeletionCompletionHandle>,
     ) -> Option<ItemOp> {
-        let mapping_uid = MappingUidSource::Immediate(item.mapping_uid());
-        let status = item.status;
+        let mapping_uid = MappingUidSource::Immediate(status.mapping_uid);
 
-        match item.current {
-            ExistingItemPresence::OnNeither => Some(ItemOp::StatusOnly(StatusOnly {
+        match (side_a, side_b) {
+            (None, None) => Some(ItemOp::StatusOnly(StatusOnly {
                 action: StatusAction::Clear { uid: status.uid },
                 mapping_uid,
                 on_complete,
             })),
-            ExistingItemPresence::OnlyA { a } => Some(Self::plan_only_one_side(
+            (Some(a), None) => Some(Self::plan_only_one_side(
                 a,
                 Side::A,
                 status,
                 mapping,
                 on_complete,
             )),
-            ExistingItemPresence::OnlyB { b } => Some(Self::plan_only_one_side(
+            (None, Some(b)) => Some(Self::plan_only_one_side(
                 b,
                 Side::B,
                 status,
                 mapping,
                 on_complete,
             )),
-            ExistingItemPresence::OnBoth { a, b } => {
-                Self::plan_both(a, b, status, mapping, on_complete)
-            }
+            (Some(a), Some(b)) => Self::plan_both(a, b, status, mapping, on_complete),
         }
     }
 
