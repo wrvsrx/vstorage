@@ -36,14 +36,6 @@ impl From<ItemWithData> for ItemSource {
     }
 }
 
-impl ItemSource {
-    /// Convert to `ItemVersion` for the item state by cloning.
-    #[must_use]
-    pub fn to_item_ver(&self) -> ItemVersion {
-        self.state.version.clone()
-    }
-}
-
 /// Complete analysis of an item across both sides and status.
 ///
 /// Encodes whether an item is new (never synced) or existing (previously synced).

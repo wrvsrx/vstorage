@@ -483,7 +483,7 @@ impl Executor {
             },
         };
 
-        let source_ver = data.source.to_item_ver();
+        let source_ver = data.source.state.version.clone();
 
         // Resolve mapping_uid before the storage write. For inserts, this also
         // serves as a wait barrier for deferred UIDs (collection being created).
