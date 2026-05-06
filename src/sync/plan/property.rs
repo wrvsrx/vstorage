@@ -13,7 +13,7 @@ use crate::{
     ErrorKind,
     property::Property,
     sync::{
-        analysis::{PropertyChange, ResolvedMapping},
+        analysis::ResolvedMapping,
         declare::StoragePair,
         mode::Mode,
         operation::PropertyOp,
@@ -22,37 +22,6 @@ use crate::{
         status::{MappingUid, StatusDatabase},
     },
 };
-
-/// Detect the state change for a property.
-///
-/// Pure state comparison without making decisions about what operations to perform.
-pub(crate) fn detect_property_change(
-    property: Property,
-    value_a: Option<String>,
-    value_b: Option<String>,
-    previous: Option<String>,
-) -> Option<PropertyChange> {
-    match (value_a, value_b, previous) {
-        (None, None, None) => None,
-        (None, None, Some(_)) => Some(PropertyChange::OnNeither { property }),
-        (None, Some(value_b), previous) => Some(PropertyChange::OnlyB {
-            property,
-            value_b,
-            previous,
-        }),
-        (Some(value_a), None, previous) => Some(PropertyChange::OnlyA {
-            property,
-            value_a,
-            previous,
-        }),
-        (Some(value_a), Some(value_b), previous) => Some(PropertyChange::OnBoth {
-            property,
-            value_a,
-            value_b,
-            previous,
-        }),
-    }
-}
 
 /// Load properties and create property operations using mode-based approach.
 pub(crate) async fn load_and_create_property_operations(
@@ -108,11 +77,15 @@ pub(crate) async fn load_and_create_property_operations(
             let from_a = values_a.remove(&property);
             let from_b = values_b.remove(&property);
             let from_status = previous_values.remove(property.name());
-
-            detect_property_change(property, from_a, from_b, from_status)
-        })
-        .filter_map(|change| {
-            mode.decide_property_action(change, mapping, mapping_uid, deletion_completion)
+            mode.decide_property_action(
+                property,
+                from_a,
+                from_b,
+                from_status,
+                mapping,
+                mapping_uid,
+                deletion_completion,
+            )
         })
         .collect();
 

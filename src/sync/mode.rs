@@ -10,11 +10,12 @@
 use std::sync::Arc;
 
 use super::{
-    analysis::{PropertyChange, ResolvedMapping, SideState},
+    analysis::{ResolvedMapping, SideState},
     operation::{ItemOp, MappingUidSource, PropertyOp},
     ordering::DeletionBarrier,
     status::{ItemPairStatus, MappingUid},
 };
+use crate::property::Property;
 
 /// Mode of operation for deciding which synchronisation operations to perform.
 ///
@@ -34,12 +35,16 @@ pub trait Mode: Send + Sync {
         on_complete: Option<&DeletionBarrier>,
     ) -> Option<ItemOp>;
 
-    /// Decide which property operation to perform based on detected change.
+    /// Decide which property operation to perform based on property state.
     ///
     /// Returns `None` if no operation is needed.
+    #[allow(clippy::too_many_arguments)]
     fn decide_property_action(
         &self,
-        change: PropertyChange,
+        property: Property,
+        value_a: Option<String>,
+        value_b: Option<String>,
+        previous: Option<String>,
         mapping: &Arc<ResolvedMapping>,
         mapping_uid: MappingUid,
         on_complete: Option<&DeletionBarrier>,

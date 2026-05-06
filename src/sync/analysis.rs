@@ -10,8 +10,6 @@
 
 mod items;
 mod mapping;
-mod properties;
 
 pub use items::{ItemSource, ItemWithData, SideState};
 pub use mapping::{ResolvedCollection, ResolvedMapping};
-pub use properties::PropertyChange;

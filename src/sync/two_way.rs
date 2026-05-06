@@ -6,14 +6,17 @@ use std::sync::Arc;
 
 use log::warn;
 
-use crate::sync::{
-    mode::Mode,
-    operation::StatusAction,
-    status::{ItemPairStatus, StatusVersions},
+use crate::{
+    property::Property,
+    sync::{
+        mode::Mode,
+        operation::StatusAction,
+        status::{ItemPairStatus, StatusVersions},
+    },
 };
 
 use super::{
-    analysis::{ItemWithData, PropertyChange, ResolvedMapping, SideState},
+    analysis::{ItemWithData, ResolvedMapping, SideState},
     conflict::ConflictInfo,
     operation::{
         DeleteItem, ItemOp, MappingUidSource, PropertyOp, PropertyOpKind, StatusOnly, StatusWrite,
@@ -56,7 +59,10 @@ impl Mode for TwoWaySync {
 
     fn decide_property_action(
         &self,
-        change: PropertyChange,
+        property: Property,
+        value_a: Option<String>,
+        value_b: Option<String>,
+        previous: Option<String>,
         mapping: &Arc<ResolvedMapping>,
         mapping_uid: MappingUid,
         on_complete: Option<&DeletionBarrier>,
@@ -65,46 +71,20 @@ impl Mode for TwoWaySync {
         let mapping = mapping.clone();
         let mapping_uid = MappingUidSource::Immediate(mapping_uid);
 
-        let (property, kind) = match change {
-            PropertyChange::OnNeither { property, .. } => (property, PropertyOpKind::ClearStatus),
-            PropertyChange::OnlyA {
-                property,
-                value_a,
-                previous: None,
-            } => (
-                property,
-                PropertyOpKind::Write {
-                    value: value_a,
-                    side: Side::B,
-                },
-            ),
-            PropertyChange::OnlyA {
-                property,
-                previous: Some(_),
-                ..
-            } => (property, PropertyOpKind::Delete { side: Side::A }),
-            PropertyChange::OnlyB {
-                property,
-                value_b,
-                previous: None,
-            } => (
-                property,
-                PropertyOpKind::Write {
-                    value: value_b,
-                    side: Side::A,
-                },
-            ),
-            PropertyChange::OnlyB {
-                property,
-                previous: Some(_),
-                ..
-            } => (property, PropertyOpKind::Delete { side: Side::B }),
-            PropertyChange::OnBoth {
-                property,
-                value_a,
-                value_b,
-                previous,
-            } => {
+        let kind = match (value_a, value_b, previous) {
+            (None, None, None) => unreachable!("property must exist somewhere"),
+            (None, None, Some(_)) => PropertyOpKind::ClearStatus,
+            (Some(value_a), None, None) => PropertyOpKind::Write {
+                value: value_a,
+                side: Side::B,
+            },
+            (Some(_), None, Some(_)) => PropertyOpKind::Delete { side: Side::A },
+            (None, Some(value_b), None) => PropertyOpKind::Write {
+                value: value_b,
+                side: Side::A,
+            },
+            (None, Some(_), Some(_)) => PropertyOpKind::Delete { side: Side::B },
+            (Some(value_a), Some(value_b), previous) => {
                 if value_a == value_b {
                     return match previous {
                         Some(prev) if prev == value_a => None, // No change
@@ -117,32 +97,17 @@ impl Mode for TwoWaySync {
                         }),
                     };
                 }
-                // Different values.
-                let kind = match previous {
-                    None => {
-                        // New property, both sides set it differently.
-                        PropertyOpKind::Conflict { value_a, value_b }
-                    }
-                    Some(prev) if prev == value_a => {
-                        // A unchanged, B changed.
-                        PropertyOpKind::Write {
-                            value: value_b,
-                            side: Side::A,
-                        }
-                    }
-                    Some(prev) if prev == value_b => {
-                        // B unchanged, A changed.
-                        PropertyOpKind::Write {
-                            value: value_a,
-                            side: Side::B,
-                        }
-                    }
-                    Some(_) => {
-                        // Both changed.
-                        PropertyOpKind::Conflict { value_a, value_b }
-                    }
-                };
-                (property, kind)
+                match previous {
+                    Some(prev) if prev == value_a => PropertyOpKind::Write {
+                        value: value_b,
+                        side: Side::A,
+                    },
+                    Some(prev) if prev == value_b => PropertyOpKind::Write {
+                        value: value_a,
+                        side: Side::B,
+                    },
+                    _ => PropertyOpKind::Conflict { value_a, value_b },
+                }
             }
         };
 
