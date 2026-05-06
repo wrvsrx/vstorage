@@ -309,19 +309,12 @@ mod test {
         // First sync: establish the collection and item in status database
         {
             use crate::sync::execute::Executor;
-            let stream = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
-            let operations: Vec<_> = stream.collect::<Vec<_>>().await;
-
-            Executor::new(|_| {})
-                .execute_stream(
-                    storage_a.clone(),
-                    storage_b.clone(),
-                    futures_util::stream::iter(operations),
-                    &status,
-                )
-                .await
-                .unwrap()
-                .unwrap();
+            let mut stream = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+            let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+            while let Some(op_result) = stream.next().await {
+                let op = op_result.unwrap();
+                executor.execute_operation(op).await.unwrap().unwrap();
+            }
         }
 
         // Simulate out-of-band deletion from side B only.

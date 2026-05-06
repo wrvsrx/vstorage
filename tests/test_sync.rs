@@ -4,7 +4,7 @@
 
 mod common;
 
-use futures_util::stream::TryStreamExt;
+use futures_util::stream::{StreamExt, TryStreamExt};
 use std::path::Path;
 use std::sync::Arc;
 use tempfile::tempdir;
@@ -100,13 +100,13 @@ async fn sync_only_declared_mappings() {
         .with_mapping(second_mapping);
 
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
-    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    let mut operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
-    Executor::new(drop)
-        .execute_stream(populated, empty, operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(populated.clone(), empty.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let first = std::fs::read_dir(empty_path.path().join("first-calendar"))
         .unwrap()
@@ -145,13 +145,13 @@ async fn sync_from_a() {
 
     let pair = StoragePair::new(populated.clone(), empty.clone()).with_all_from_a();
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
-    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    let mut operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
-    Executor::new(drop)
-        .execute_stream(populated, empty, operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(populated.clone(), empty.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let first = std::fs::read_dir(empty_path.path().join("first-calendar"))
         .unwrap()
@@ -202,13 +202,13 @@ async fn sync_from_b() {
 
     let pair = StoragePair::new(populated.clone(), empty.clone()).with_all_from_b();
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
-    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    let mut operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
-    Executor::new(drop)
-        .execute_stream(populated, empty, operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(populated.clone(), empty.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let _first = std::fs::read_dir(empty_path.path().join("first-calendar")).unwrap_err();
     let _second = std::fs::read_dir(empty_path.path().join("second-calendar")).unwrap_err();
@@ -227,13 +227,13 @@ async fn sync_none() {
 
     let pair = StoragePair::new(populated.clone(), empty.clone());
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
-    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    let mut operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
-    Executor::new(drop)
-        .execute_stream(populated, empty, operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(populated.clone(), empty.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let _first = std::fs::read_dir(empty_path.path().join("first-calendar")).unwrap_err();
     let _second = std::fs::read_dir(empty_path.path().join("second-calendar")).unwrap_err();
@@ -279,13 +279,13 @@ async fn sync_deletion_from_a() {
         .with_all_from_b()
         .on_empty(OnEmpty::Sync);
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
-    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+    let mut operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
-    Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     // Both storages in sync with an updated status database.
 
@@ -302,12 +302,12 @@ async fn sync_deletion_from_a() {
         .any(|op| matches!(op, Operation::Item(ItemOp::Delete(d)) if d.side == Side::B));
     assert!(has_delete_b, "Should generate Delete(side: B) operation");
 
-    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
-    Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let mut operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let count = storage_b.get_all_items("my-calendar").await.unwrap().len();
     assert_eq!(count, 0);
@@ -349,13 +349,13 @@ async fn sync_deletion_from_b() {
         .with_all_from_b()
         .on_empty(OnEmpty::Sync);
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
-    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+    let mut operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
-    Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     // Both storages in sync with an updated status database.
 
@@ -372,12 +372,12 @@ async fn sync_deletion_from_b() {
         .any(|op| matches!(op, Operation::Item(ItemOp::Delete(d)) if d.side == Side::A));
     assert!(has_delete_a, "Should generate Delete(side: A) operation");
 
-    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
-    Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let mut operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let count = storage_a.get_all_items("my-calendar").await.unwrap().len();
     assert_eq!(count, 0);
@@ -421,12 +421,12 @@ async fn sync_creation_from_a() {
     );
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_a();
-    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
-    Executor::new(drop)
-        .execute_stream(storage_a, storage_b.clone(), operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let mut operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let fetched = &storage_b.get_all_items("my-calendar").await.unwrap()[0];
     assert_eq!(fetched.item.as_str(), item.as_str());
@@ -470,12 +470,12 @@ async fn sync_creation_from_b() {
     );
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_b();
-    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
-    Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b, operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let mut operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let fetched = &storage_a.get_all_items("my-calendar").await.unwrap()[0];
     assert_eq!(fetched.item.as_str(), item.as_str());
@@ -510,13 +510,13 @@ async fn empty_on_empty_skip() {
         .with_all_from_a()
         .on_empty(OnEmpty::Skip);
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
-    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+    let mut operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
-    Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     // At this point both storages and the status DB are all in sync.
 
@@ -563,13 +563,13 @@ async fn empty_on_empty_sync() {
         .with_all_from_a()
         .on_empty(OnEmpty::Sync);
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
-    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+    let mut operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
-    Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     // At this point both storages and the status DB are all in sync.
 
@@ -609,13 +609,13 @@ async fn empty_on_delete_skip() {
         .with_all_from_b()
         .on_delete(OnDelete::Skip);
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
-    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+    let mut operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
-    Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     // At this point both storages and the status DB are all in sync.
 
@@ -652,13 +652,13 @@ async fn empty_on_delete_sync() {
         .with_all_from_b()
         .on_delete(OnDelete::Sync);
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
-    let operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+    let mut operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
-    Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     // At this point both storages and the status DB are all in sync.
 
@@ -719,14 +719,14 @@ async fn conflict_resolution_first_sync() {
 
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
     let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
-    let resolved = resolve_conflicts(operations, KeepSideResolver(Side::A));
+    let mut resolved = Box::pin(resolve_conflicts(operations, KeepSideResolver(Side::A)));
 
     // Execute the sync
-    Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), resolved, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = resolved.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     // Side B should now have content from side A.
 
@@ -812,13 +812,13 @@ async fn sync_continues_after_unchanged_items() {
 
     // Establish baseline in status database.
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
-    let plan = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
+    let mut operations = Plan::new(pair.clone(), Some(status.clone())).await.unwrap();
 
-    Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     // Modify item3 on side A.
     let items_a = storage_a.get_all_items(collection_a.href()).await.unwrap();
@@ -836,10 +836,10 @@ async fn sync_continues_after_unchanged_items() {
         .unwrap();
 
     // Items 1 and 2 are unchanged (no operation), item 3 is modified
-    let plan = Plan::new(pair, Some(status.clone())).await.unwrap();
+    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
     // Collect all operations to verify the correct ones are generated.
-    let operations: Vec<_> = plan.try_collect().await.unwrap();
+    let operations: Vec<_> = operations.try_collect().await.unwrap();
 
     // Should have exactly one item operation: Write(target_side: B) for item3.
     assert_eq!(operations.len(), 1);
@@ -860,7 +860,7 @@ async fn sync_continues_after_unchanged_items() {
         other => panic!("Expected Write operation, got {:?}", other),
     }
 
-    let plan = Plan::new(
+    let mut operations = Plan::new(
         StoragePair::new(storage_a.clone(), storage_b.clone())
             .with_mapping(SyncedCollection::direct("calendar".parse().unwrap())),
         Some(status.clone()),
@@ -868,11 +868,11 @@ async fn sync_continues_after_unchanged_items() {
     .await
     .unwrap();
 
-    Executor::new(drop)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     // Verify item3 is updated on side B.
     let items_b = storage_b.get_all_items(collection_b.href()).await.unwrap();
@@ -916,13 +916,13 @@ async fn sync_retains_filename() {
 
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone()).with_all_from_a();
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
-    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    let mut operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
-    Executor::new(|err| panic!("Sync error: {err:?}"))
-        .execute_stream(storage_a, storage_b.clone(), operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let items_b = storage_b.get_all_items("my-calendar").await.unwrap();
     assert_eq!(items_b.len(), 1);
@@ -975,13 +975,13 @@ async fn sync_with_filename_collision() {
     let pair = StoragePair::new(storage_a.clone(), storage_b.clone())
         .with_mapping(SyncedCollection::direct("my-calendar".parse().unwrap()));
     let status = Arc::new(StatusDatabase::open_or_create(":memory:").unwrap());
-    let operations = Plan::new(pair, Some(status.clone())).await.unwrap();
+    let mut operations = Plan::new(pair, Some(status.clone())).await.unwrap();
 
-    Executor::new(|err| panic!("Sync error: {err:?}"))
-        .execute_stream(storage_a.clone(), storage_b.clone(), operations, &status)
-        .await
-        .unwrap()
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = operations.next().await {
+        let op = op_result.unwrap();
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     // Preferred filename collided; fallback name (based on UID) used.
     let items_a = storage_a.get_all_items("my-calendar").await.unwrap();

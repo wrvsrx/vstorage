@@ -18,6 +18,8 @@ use vstorage::sync::{
 };
 use vstorage::vdir::VdirStorage;
 
+use futures_util::stream::StreamExt;
+
 use common::minimal_icalendar_with_uid;
 
 #[tokio::test]
@@ -63,13 +65,13 @@ async fn test_onewaysync_deletes_item_only_on_b() -> anyhow::Result<()> {
         .with_mode(Arc::new(OneWaySync))
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
 
-    let plan = Plan::new(pair, Some(status.clone())).await?;
+    let mut plan = Plan::new(pair, Some(status.clone())).await?;
 
-    let on_error = |err| panic!("Sync error: {:?}", err);
-    Executor::new(on_error)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
-        .await?
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = plan.next().await {
+        let op = op_result?;
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let items_b_after = storage_b.get_all_items(collection_b.href()).await?;
     assert_eq!(items_b_after.len(), 0, "B should be empty after sync");
@@ -124,13 +126,13 @@ async fn test_onewaysync_uploads_item_from_a_to_b() -> anyhow::Result<()> {
         .with_mode(Arc::new(OneWaySync))
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
 
-    let plan = Plan::new(pair, Some(status.clone())).await?;
+    let mut plan = Plan::new(pair, Some(status.clone())).await?;
 
-    let on_error = |err| panic!("Sync error: {:?}", err);
-    Executor::new(on_error)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
-        .await?
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = plan.next().await {
+        let op = op_result?;
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let items_b_after = storage_b.get_all_items(collection_b.href()).await?;
     assert_eq!(items_b_after.len(), 1, "B should have 1 item after sync");
@@ -192,13 +194,13 @@ async fn test_onewaysync_updates_b_when_a_changes() -> anyhow::Result<()> {
         .with_mode(Arc::new(OneWaySync))
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
 
-    let plan = Plan::new(pair.clone(), Some(status.clone())).await?;
+    let mut plan = Plan::new(pair.clone(), Some(status.clone())).await?;
 
-    let on_error = |err| panic!("Sync error: {:?}", err);
-    Executor::new(on_error)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
-        .await?
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = plan.next().await {
+        let op = op_result?;
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let items_a = storage_a.get_all_items(collection_a.href()).await?;
     let item_a_version = &items_a[0];
@@ -209,12 +211,13 @@ async fn test_onewaysync_updates_b_when_a_changes() -> anyhow::Result<()> {
         .await?;
 
     // Second sync should update B
-    let plan = Plan::new(pair, Some(status.clone())).await?;
+    let mut plan = Plan::new(pair, Some(status.clone())).await?;
 
-    Executor::new(on_error)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
-        .await?
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = plan.next().await {
+        let op = op_result?;
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let items_b_after = storage_b.get_all_items(collection_b.href()).await?;
     assert_eq!(items_b_after.len(), 1, "B should have 1 item");
@@ -268,13 +271,13 @@ async fn test_onewaysync_reverts_changes_on_b() -> anyhow::Result<()> {
         .with_mode(Arc::new(OneWaySync))
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
 
-    let plan = Plan::new(pair.clone(), Some(status.clone())).await?;
+    let mut plan = Plan::new(pair.clone(), Some(status.clone())).await?;
 
-    let on_error = |err| panic!("Sync error: {:?}", err);
-    Executor::new(on_error)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
-        .await?
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = plan.next().await {
+        let op = op_result?;
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let items_b = storage_b.get_all_items(collection_b.href()).await?;
     let item_b_version = &items_b[0];
@@ -284,12 +287,13 @@ async fn test_onewaysync_reverts_changes_on_b() -> anyhow::Result<()> {
         .update_item(&item_b_version.href, &item_b_version.etag, &updated_item_b)
         .await?;
 
-    let plan = Plan::new(pair, Some(status.clone())).await?;
+    let mut plan = Plan::new(pair, Some(status.clone())).await?;
 
-    Executor::new(on_error)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
-        .await?
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = plan.next().await {
+        let op = op_result?;
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let items_a_after = storage_a.get_all_items(collection_a.href()).await?;
     assert_eq!(items_a_after.len(), 1, "A should have 1 item");
@@ -354,13 +358,13 @@ async fn test_onewaysync_deletes_from_b_when_deleted_from_a() -> anyhow::Result<
         .on_empty(OnEmpty::Sync) // We're emptying a collection.
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
 
-    let plan = Plan::new(pair.clone(), Some(status.clone())).await?;
+    let mut plan = Plan::new(pair.clone(), Some(status.clone())).await?;
 
-    let on_error = |err| panic!("Sync error: {:?}", err);
-    Executor::new(on_error)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
-        .await?
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = plan.next().await {
+        let op = op_result?;
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     storage_a
         .delete_item(&item_a_version.href, &item_a_version.etag)
@@ -369,12 +373,13 @@ async fn test_onewaysync_deletes_from_b_when_deleted_from_a() -> anyhow::Result<
     let items_a_after_delete = storage_a.get_all_items(collection_a.href()).await?;
     assert_eq!(items_a_after_delete.len(), 0, "A should now be empty");
 
-    let plan = Plan::new(pair, Some(status.clone())).await?;
+    let mut plan = Plan::new(pair, Some(status.clone())).await?;
 
-    Executor::new(on_error)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
-        .await?
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = plan.next().await {
+        let op = op_result?;
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let items_b_after = storage_b.get_all_items(collection_b.href()).await?;
     assert_eq!(items_b_after.len(), 0, "B should be empty after sync");
@@ -423,13 +428,13 @@ async fn test_onewaysync_recreates_item_on_b_after_deletion() -> anyhow::Result<
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
 
     // First sync to establish sync state.
-    let plan = Plan::new(pair, Some(status.clone())).await?;
+    let mut plan = Plan::new(pair, Some(status.clone())).await?;
 
-    let on_error = |err| panic!("Sync error: {:?}", err);
-    Executor::new(on_error)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
-        .await?
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = plan.next().await {
+        let op = op_result?;
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     storage_b
         .delete_item(&item_b_version.href, &item_b_version.etag)
@@ -450,12 +455,13 @@ async fn test_onewaysync_recreates_item_on_b_after_deletion() -> anyhow::Result<
         .with_mode(Arc::new(OneWaySync))
         .on_empty(OnEmpty::Sync)
         .with_mapping(SyncedCollection::direct(collection_name.parse().unwrap()));
-    let plan = Plan::new(pair, Some(status.clone())).await?;
+    let mut plan = Plan::new(pair, Some(status.clone())).await?;
 
-    Executor::new(on_error)
-        .execute_stream(storage_a.clone(), storage_b.clone(), plan, &status)
-        .await?
-        .unwrap();
+    let executor = Executor::new(storage_a.clone(), storage_b.clone(), status.clone());
+    while let Some(op_result) = plan.next().await {
+        let op = op_result?;
+        executor.execute_operation(op).await.unwrap().unwrap();
+    }
 
     let items_a_after = storage_a.get_all_items(collection_a.href()).await?;
     assert_eq!(items_a_after.len(), 1, "A should still have 1 item");
