@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.8.0
+
+- Remove `Executor::execute_stream` in favour of `Executor::execute_operation`.
+  Consumers are now responsible for driving the execution loop, simplifying
+  usage. Previously an `on_error` callback was used for non-fatal errors. Now
+  consumers will obtain these as the return value of `execute_operation`,
+  resulting in a more "normal" API.
+- Remove superfluous data from events split from WebCal remotes.
+- Many other small changes, tweaks and performance improvements.
+
 ## v0.7.0
 
 - Implement `std::fmt::Display` for `Property`, and condense output of the same
