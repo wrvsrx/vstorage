@@ -66,7 +66,7 @@ impl<C: HttpClient> CardDavStorageBuilder<C> {
             .ok_or_else(|| ErrorKind::Unavailable.error("no user principal found"))?;
         let address_book_home_set = self
             .client
-            .request(FindAddressBookHomeSet::new(&principal))
+            .request(FindAddressBookHomeSet::new(principal.path()))
             .await
             .map_err(|e| ErrorKind::Io.error(e))?
             .home_sets;
@@ -124,7 +124,7 @@ impl<C: HttpClient> Storage for CardDavStorage<C> {
         for home in &self.address_book_home_set {
             let mut response = self
                 .client
-                .request(FindAddressBooks::new(home))
+                .request(FindAddressBooks::new(home.path()))
                 .await
                 .map_err(|e| ErrorKind::Io.error(e))?;
             collections.append(&mut response.addressbooks);

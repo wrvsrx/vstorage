@@ -64,7 +64,7 @@ impl<C: HttpClient> CalDavStorageBuilder<C> {
             .ok_or_else(|| ErrorKind::Unavailable.error("no user principal found"))?;
         let calendar_home_set = self
             .client
-            .request(FindCalendarHomeSet::new(&principal))
+            .request(FindCalendarHomeSet::new(principal.path()))
             .await
             .map_err(|e| ErrorKind::Io.error(e))?
             .home_sets;
@@ -122,7 +122,7 @@ impl<C: HttpClient> Storage for CalDavStorage<C> {
         for home in &self.calendar_home_set {
             let mut response = self
                 .client
-                .request(FindCalendars::new(home))
+                .request(FindCalendars::new(home.path()))
                 .await
                 .map_err(|e| ErrorKind::Io.error(e))?;
             collections.append(&mut response.calendars);
