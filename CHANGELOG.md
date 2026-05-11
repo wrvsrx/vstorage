@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.8.1
+
+- Fix migration execution for existing databases and improve error reporting.
+
 ## v0.8.0
 
 - Remove `Executor::execute_stream` in favour of `Executor::execute_operation`.
