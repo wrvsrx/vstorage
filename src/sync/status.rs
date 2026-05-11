@@ -207,65 +207,69 @@ impl StatusDatabase {
     #[allow(clippy::too_many_lines)]
     fn init_schema(&self) -> Result<(), StatusError> {
         debug!("Ensuring that status database is initialised.");
-        self.conn
-            .execute("CREATE TABLE IF NOT EXISTS meta (version INTEGER PRIMARY KEY)")?;
 
-        self.conn
-            .execute("INSERT OR IGNORE INTO meta (version) VALUES (2)")?;
+        if self.get_schema_version()? == 0 {
+            self.conn
+                .execute("CREATE TABLE IF NOT EXISTS meta (version INTEGER PRIMARY KEY)")?;
 
-        self.conn.execute(concat!(
-            "CREATE TABLE IF NOT EXISTS collections (",
-            " uid INTEGER PRIMARY KEY AUTOINCREMENT,",
-            " id_a TEXT,", // Removed in schema 2.
-            " href_a TEXT NOT NULL,",
-            " id_b TEXT,", // Removed in schema 2.
-            " href_b TEXT NOT NULL",
-            ")",
-        ))?;
+            self.conn
+                .execute("INSERT OR IGNORE INTO meta (version) VALUES (2)")?;
 
-        self.conn
-            .execute("CREATE UNIQUE INDEX IF NOT EXISTS href_a ON collections(href_a)")?;
-        self.conn
-            .execute("CREATE UNIQUE INDEX IF NOT EXISTS href_b ON collections(href_b)")?;
+            self.conn.execute(concat!(
+                "CREATE TABLE IF NOT EXISTS collections (",
+                " uid INTEGER PRIMARY KEY AUTOINCREMENT,",
+                " id_a TEXT,", // Removed in schema 2.
+                " href_a TEXT NOT NULL,",
+                " id_b TEXT,", // Removed in schema 2.
+                " href_b TEXT NOT NULL",
+                ")",
+            ))?;
 
-        self.conn.execute(concat!(
-            "CREATE TABLE IF NOT EXISTS items (",
-            " ident TEXT NOT NULL,",
-            " mapping_uid TEXT NOT NULL,",
-            " hash TEXT NOT NULL,",
-            " href_a TEXT NOT NULL,",
-            " etag_a TEXT,", // NOT NULL since schema 4.
-            " href_b TEXT NOT NULL,",
-            " etag_b TEXT,", // NOT NULL since schema 4.
-            " FOREIGN KEY(mapping_uid) REFERENCES collections(uid)",
-            ")"
-        ))?;
-        self.conn
-            .execute("CREATE UNIQUE INDEX IF NOT EXISTS by_ident ON items(ident, mapping_uid)")?;
-        self.conn
-            .execute("CREATE UNIQUE INDEX IF NOT EXISTS by_href ON items(href_a)")?;
-        self.conn
-            .execute("CREATE UNIQUE INDEX IF NOT EXISTS by_href ON items(href_b)")?;
+            self.conn
+                .execute("CREATE UNIQUE INDEX IF NOT EXISTS href_a ON collections(href_a)")?;
+            self.conn
+                .execute("CREATE UNIQUE INDEX IF NOT EXISTS href_b ON collections(href_b)")?;
 
-        self.conn.execute(concat!(
-            "CREATE TABLE IF NOT EXISTS properties (",
-            " mapping_uid INTEGER NOT NULL,",
-            " href_a TEXT NOT NULL,", // Removed in schema 6.
-            " href_b TEXT NOT NULL,", // Removed in schema 6.
-            " property TEXT NOT NULL,",
-            " value TEXT NOT NULL,",
-            " FOREIGN KEY(mapping_uid) REFERENCES collections(uid)",
-            ")"
-        ))?;
-        self.conn.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS by_uid ON properties(mapping_uid, property)",
-        )?;
-        self.conn.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS by_href_a ON properties(href_a, property)",
-        )?;
-        self.conn.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS by_href_b ON properties(href_b, property)",
-        )?;
+            self.conn.execute(concat!(
+                "CREATE TABLE IF NOT EXISTS items (",
+                " ident TEXT NOT NULL,",
+                " mapping_uid TEXT NOT NULL,",
+                " hash TEXT NOT NULL,",
+                " href_a TEXT NOT NULL,",
+                " etag_a TEXT,", // NOT NULL since schema 4.
+                " href_b TEXT NOT NULL,",
+                " etag_b TEXT,", // NOT NULL since schema 4.
+                " FOREIGN KEY(mapping_uid) REFERENCES collections(uid)",
+                ")"
+            ))?;
+            self.conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS by_ident ON items(ident, mapping_uid)",
+            )?;
+            self.conn
+                .execute("CREATE UNIQUE INDEX IF NOT EXISTS by_href ON items(href_a)")?;
+            self.conn
+                .execute("CREATE UNIQUE INDEX IF NOT EXISTS by_href ON items(href_b)")?;
+
+            self.conn.execute(concat!(
+                "CREATE TABLE IF NOT EXISTS properties (",
+                " mapping_uid INTEGER NOT NULL,",
+                " href_a TEXT NOT NULL,", // Removed in schema 6.
+                " href_b TEXT NOT NULL,", // Removed in schema 6.
+                " property TEXT NOT NULL,",
+                " value TEXT NOT NULL,",
+                " FOREIGN KEY(mapping_uid) REFERENCES collections(uid)",
+                ")"
+            ))?;
+            self.conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS by_uid ON properties(mapping_uid, property)",
+            )?;
+            self.conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS by_href_a ON properties(href_a, property)",
+            )?;
+            self.conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS by_href_b ON properties(href_b, property)",
+            )?;
+        }
 
         // Support for v1 -> v2 is long gone.
 
@@ -688,8 +692,16 @@ impl StatusDatabase {
     }
 
     fn get_schema_version(&self) -> Result<i64, StatusError> {
-        let mut statement = self.conn.prepare("SELECT MAX(version) AS ver FROM meta")?;
+        // Table doesn't exist on new database; check for this first.
+        let mut statement = self
+            .conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='meta'")?;
 
+        if statement.next()? != State::Row {
+            return Ok(0);
+        }
+
+        let mut statement = self.conn.prepare("SELECT MAX(version) AS ver FROM meta")?;
         if let State::Row = statement.next()? {
             Ok(statement.read::<i64, _>("ver")?)
         } else {
