@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 
 //! Types for specifying rules for a synchronisation.
-use std::sync::Arc;
+use std::{str::FromStr, sync::Arc};
 
 use crate::{
     CollectionId, Href,
@@ -191,6 +191,29 @@ pub enum OnEmpty {
     Sync,
 }
 
+impl FromStr for OnEmpty {
+    type Err = ParseOnEmptyError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "skip" => Ok(OnEmpty::Skip),
+            "sync" => Ok(OnEmpty::Sync),
+            _ => Err(ParseOnEmptyError),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct ParseOnEmptyError;
+
+impl std::fmt::Display for ParseOnEmptyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "expected 'skip' or 'sync'")
+    }
+}
+
+impl std::error::Error for ParseOnEmptyError {}
+
 /// Action to take when a collection has been deleted on one side.
 #[derive(Debug, PartialEq, Default, Clone, Copy)]
 pub enum OnDelete {
@@ -203,3 +226,26 @@ pub enum OnDelete {
     #[default]
     Sync,
 }
+
+impl FromStr for OnDelete {
+    type Err = ParseOnDeleteError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "skip" => Ok(OnDelete::Skip),
+            "sync" => Ok(OnDelete::Sync),
+            _ => Err(ParseOnDeleteError),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct ParseOnDeleteError;
+
+impl std::fmt::Display for ParseOnDeleteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "expected 'skip' or 'sync'")
+    }
+}
+
+impl std::error::Error for ParseOnDeleteError {}
