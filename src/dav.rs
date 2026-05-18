@@ -41,7 +41,7 @@ pub(crate) fn dav_propname(
 }
 
 /// Which segment of a collection's URL should be used for collection ids.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum CollectionIdSegment {
     /// Use the last segment as a collection id.
     #[default]

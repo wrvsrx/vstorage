@@ -14,7 +14,7 @@ use crate::{
 /// Collection declared either via its `href` or `collection_id`.
 ///
 /// A user-configured collection, which may or may not exist.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CollectionDescription {
     /// Refers to a collection with a matching collection id.
     ///
