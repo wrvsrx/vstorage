@@ -40,9 +40,10 @@ use crate::{
     watch::StorageMonitor,
 };
 
-#[cfg_attr(target_os = "linux", path = "vdir/linux.rs")]
-#[cfg_attr(not(target_os = "linux"), path = "vdir/non_linux.rs")]
+#[cfg(target_os = "linux")]
+mod linux;
 mod monitor;
+
 pub use monitor::VdirMonitor;
 
 /// A `vdir` filesystem directory containing zero or more directories.
@@ -526,7 +527,7 @@ mod tests {
         base::{CreateItemOptions, Item, Storage},
         property::Property,
         vdir::{ItemKind, VdirStorage, build_collection_path, build_item_path},
-        watch::Event,
+        watch::{Event, EventKind},
     };
     use tempfile::tempdir;
     use tokio::fs::read_to_string;
@@ -835,10 +836,10 @@ mod tests {
         match event {
             Event::General => panic!("Expected deletion event, got general event"),
             Event::Specific(e) => match e.kind {
-                crate::watch::EventKind::Change => {
+                EventKind::Change => {
                     panic!("Expected deletion event, got creation event.")
                 }
-                crate::watch::EventKind::Delete => {} // OK
+                EventKind::Delete => {} // OK
             },
         }
     }

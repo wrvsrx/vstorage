@@ -1,4 +1,4 @@
-// Copyright 2024-2025 Hugo Osvaldo Barrera
+// Copyright 2024-2026 Hugo Osvaldo Barrera
 //
 // SPDX-License-Identifier: EUPL-1.2
 
@@ -13,12 +13,9 @@ use crate::Href;
 
 /// Monitors a storage for live events.
 ///
-/// Implementations shall yield [`Event::General`] if:
-///
-/// - The underlying storage does not support monitoring for individual changes. In this case, the
-///   event should be returned every `interval`.
-/// - There is a possibility that some events are lost (e.g.: due to having to reconnect, or a
-///   buffer overflow).
+/// Implementations shall yield [`Event::General`] whenever changes have happened, but the
+/// underlying interfaces don't provide enough information to determine which items changed.
+/// This includes (but is not limited to) disconnection or buffer full.
 ///
 /// Monitors MUST yield events for changes that have occurred since the last access to this
 /// storage. If this is unknown (e.g.: no state is preserved between executions), an
@@ -37,7 +34,6 @@ pub trait StorageMonitor: Send {
     ///
     /// Implementations MUST be cancel safe. If the returned future is dropped before completion, the
     /// next call MUST return the following event without dropping any events.
-    // TODO: backends might return more than one event at a time, so this should return a Vec<Event>
     fn next_event(&mut self) -> BoxFuture<'_, Event>;
 }
 
@@ -48,11 +44,10 @@ pub trait StorageMonitor: Send {
 pub enum Event {
     /// No details are known; only that something has changed.
     ///
-    /// Indicates that a storage provided insufficient granularity and needs to be rescanned.
-    /// Example situations are a buffer being full, a stateful connection was dropped or the
-    /// storage does not provide gradual events.
+    /// Indicates that something has changed, but there is insufficient information to determine
+    /// what changed. The entire storage should be re-scanned to manually find changes.
     General,
-    /// Details of the specific are known.
+    /// Details of exactly what changed are known.
     Specific(SpecificEvent),
 }
 
@@ -69,7 +64,7 @@ pub struct SpecificEvent {
 
 /// Kind of event.
 ///
-/// See: [`SpecificEvent`]
+/// See: [`SpecificEvent`].
 #[derive(Debug, PartialEq)]
 pub enum EventKind {
     /// A new element was created or an existing one was modified.
@@ -82,6 +77,8 @@ pub enum EventKind {
 }
 
 /// Fallback monitor for storages that don't implement one.
+///
+/// Sends an [`Event::General`] every interval to trigger a full re-scan.
 pub struct IntervalMonitor {
     timer: Interval,
 }
@@ -100,7 +97,7 @@ impl StorageMonitor for IntervalMonitor {
     fn next_event(&mut self) -> BoxFuture<'_, Event> {
         Box::pin(async {
             self.timer.tick().await;
-            debug!("Interval timer ticked");
+            debug!("Interval timer ticked.");
             Event::General
         })
     }
