@@ -28,13 +28,14 @@ use crate::Href;
 pub trait StorageMonitor: Send {
     /// Return the next event on this storage.
     ///
-    /// Returns a future which resolves the next change event.
+    /// Returns a future which resolves the next change event, or `None` when monitoring cannot
+    /// continue. Transient errors are resolved internally.
     ///
     /// # Cancel safety
     ///
     /// Implementations MUST be cancel safe. If the returned future is dropped before completion, the
     /// next call MUST return the following event without dropping any events.
-    fn next_event(&mut self) -> BoxFuture<'_, Event>;
+    fn next_event(&mut self) -> BoxFuture<'_, Option<Event>>;
 }
 
 /// Event yielded when monitoring a storage.
@@ -94,11 +95,11 @@ impl IntervalMonitor {
 }
 
 impl StorageMonitor for IntervalMonitor {
-    fn next_event(&mut self) -> BoxFuture<'_, Event> {
+    fn next_event(&mut self) -> BoxFuture<'_, Option<Event>> {
         Box::pin(async {
             self.timer.tick().await;
             debug!("Interval timer ticked.");
-            Event::General
+            Some(Event::General)
         })
     }
 }

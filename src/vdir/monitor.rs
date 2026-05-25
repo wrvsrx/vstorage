@@ -73,12 +73,7 @@ async fn run_interval_task(mut timer: Interval, sender: mpsc::Sender<Event>) {
 }
 
 impl StorageMonitor for VdirMonitor {
-    fn next_event(&mut self) -> BoxFuture<'_, Event> {
-        Box::pin(async {
-            self.receiver
-                .recv()
-                .await
-                .expect("At least one task (interval) never exits.")
-        })
+    fn next_event(&mut self) -> BoxFuture<'_, Option<Event>> {
+        Box::pin(async { self.receiver.recv().await })
     }
 }

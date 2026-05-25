@@ -210,7 +210,7 @@ mod test {
         let mut monitor = storage_a.monitor(Duration::from_secs(5)).await.unwrap();
 
         // Initial general event.
-        assert_eq!(Event::General, monitor.next_event().await);
+        assert_eq!(Event::General, monitor.next_event().await.unwrap());
 
         drop(path_a); // Removes directory;
         // Event for the directory deletion.

@@ -823,7 +823,7 @@ mod tests {
         let mut monitor = storage.monitor(Duration::from_secs(5)).await.unwrap();
 
         // Initial general event.
-        assert_eq!(Event::General, monitor.next_event().await);
+        assert_eq!(Event::General, monitor.next_event().await.unwrap());
 
         // Delete via filesystem.
         let item_path = path.path().join(&item_version.href);
@@ -833,7 +833,7 @@ mod tests {
         let event = tokio::time::timeout(Duration::from_secs(2), monitor.next_event())
             .await
             .unwrap();
-        match event {
+        match event.unwrap() {
             Event::General => panic!("Expected deletion event, got general event"),
             Event::Specific(e) => match e.kind {
                 EventKind::Change => {
