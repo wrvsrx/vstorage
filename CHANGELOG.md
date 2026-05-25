@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.0
+
+- `Storage::monitor` no longer takes an `interval`; the ticker-based fallback
+  has been removed entirely. Monitors will only emit events for real changes.
+- A monitor can now return `None` when it can no longer provide change events.
+  This typically implies a fatal issue (e.g.: the underlying storage was
+  deleted).
+
 ## v0.8.1
 
 - Fix migration execution for existing databases and improve error reporting.
