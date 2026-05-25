@@ -15,7 +15,6 @@ use std::{
     fs::Metadata,
     os::unix::prelude::MetadataExt,
     path::Path,
-    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -332,13 +331,18 @@ impl Storage for VdirStorage {
 
     /// Monitor the storage for changes.
     ///
-    /// Due to limitations of the `inotify` subsystem, it is possible that some events are silently
-    /// lost. To compensate for these, the monitor shall yield a [`Event::General`][general] every
-    /// `interval`.
+    /// On Linux, uses `inotify` to watch for filesystem changes. Due to limitations of the
+    /// `inotify` subsystem, it is possible that some events are silently lost. To compensate for
+    /// these, the monitor shall yield a [`Event::General`] shall be emitted.
     ///
     /// [general]: [crate::watch::Event::General]
-    async fn monitor(&self, interval: Duration) -> Result<Box<dyn StorageMonitor>> {
-        VdirMonitor::new(self, interval).map(|m| Box::new(m) as Box<dyn StorageMonitor>)
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ErrorKind::Unsupported`] on platforms where filesystem watching is not yet
+    /// implemented..
+    async fn monitor(&self) -> Result<Box<dyn StorageMonitor>> {
+        VdirMonitor::new(self).map(|m| Box::new(m) as Box<dyn StorageMonitor>)
     }
 }
 
@@ -820,7 +824,7 @@ mod tests {
             .await
             .unwrap();
 
-        let mut monitor = storage.monitor(Duration::from_secs(5)).await.unwrap();
+        let mut monitor = storage.monitor().await.unwrap();
 
         // Initial general event.
         assert_eq!(Event::General, monitor.next_event().await.unwrap());

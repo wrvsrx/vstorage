@@ -9,8 +9,6 @@
 //!
 //! [`ReadOnly`]: ErrorKind::ReadOnly
 
-use std::time::Duration;
-
 use async_trait::async_trait;
 
 use crate::{
@@ -111,8 +109,8 @@ impl<S: Storage> Storage for ReadOnlyStorage<S> {
         self.0.list_properties(collection_href).await
     }
 
-    async fn monitor(&self, interval: Duration) -> Result<Box<dyn StorageMonitor>> {
-        self.0.monitor(interval).await
+    async fn monitor(&self) -> Result<Box<dyn StorageMonitor>> {
+        self.0.monitor().await
     }
 }
 

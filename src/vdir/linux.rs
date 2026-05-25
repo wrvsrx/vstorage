@@ -7,10 +7,7 @@ use futures_util::{FutureExt as _, StreamExt as _};
 use inotify::{EventMask, EventStream, Inotify, WatchMask};
 use log::{error, info, warn};
 use std::{collections::HashMap, fs::read_dir, time::Duration};
-use tokio::{
-    sync::{broadcast, mpsc},
-    time::sleep,
-};
+use tokio::{sync::mpsc, time::sleep};
 
 use crate::{
     ErrorKind, Result,
@@ -95,7 +92,6 @@ pub(super) async fn run_inotify_task(
     path: Utf8PathBuf,
     extension: String,
     mut watcher: Watcher,
-    shutdown_tx: broadcast::Sender<()>,
 ) {
     loop {
         let inotify_event = match watcher.events.next().await {
@@ -141,7 +137,6 @@ pub(super) async fn run_inotify_task(
             // Event without a name is for watched directory itself.
             if inotify_event.mask.contains(EventMask::DELETE_SELF) {
                 warn!("Storage directory was deleted; inotify watcher bailing.");
-                let _ = shutdown_tx.send(());
                 return;
             }
 
@@ -212,8 +207,7 @@ mod test {
             .build(ItemKind::Calendar);
         let storage_a: Arc<dyn Storage> = Arc::new(storage_a);
 
-        // Interval is high enough that we shouldn't reach it
-        let mut monitor = storage_a.monitor(Duration::from_secs(5)).await.unwrap();
+        let mut monitor = storage_a.monitor().await.unwrap();
 
         // Initial general event.
         assert_eq!(Event::General, monitor.next_event().await.unwrap());

@@ -9,18 +9,15 @@
 //!
 //! See [`Storage`] as an entry point to this module.
 
-use std::{str::FromStr, sync::Arc, time::Duration};
+use std::{str::FromStr, sync::Arc};
 
 use async_trait::async_trait;
 use sha2::{Digest as _, Sha256};
 use vparser::Parser;
 
 use crate::{
-    CollectionId, ErrorKind, Etag, Href, ItemKind, Result,
-    disco::Discovery,
-    hash::hash_normalized,
-    property::Property,
-    watch::{IntervalMonitor, StorageMonitor},
+    CollectionId, ErrorKind, Etag, Href, ItemKind, Result, disco::Discovery, hash::hash_normalized,
+    property::Property, watch::StorageMonitor,
 };
 
 /// A storage is the highest level abstraction where items can be stored. It can be a remote CalDAV
@@ -170,10 +167,10 @@ pub trait Storage: Sync + Send {
     ///
     /// # Errors
     ///
-    /// If an error occurs setting up the monitor. In cases where monitoring is not possible due to
-    /// limitations in the underlying storage, the `interval` should be used instead.
-    async fn monitor(&self, interval: Duration) -> Result<Box<dyn StorageMonitor>> {
-        Ok(Box::new(IntervalMonitor::new(interval)) as Box<dyn StorageMonitor>)
+    /// Returns [`ErrorKind::Unsupported`] if this storage does not support native monitoring.
+    /// Other errors indicate a failure to initialise the monitor.
+    async fn monitor(&self) -> Result<Box<dyn StorageMonitor>> {
+        Err(ErrorKind::Unsupported.into())
     }
 
     /// Fetched items that changed since the given sync token.
