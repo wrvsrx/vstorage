@@ -29,7 +29,8 @@ pub trait StorageMonitor: Send {
     /// Return the next event on this storage.
     ///
     /// Returns a future which resolves the next change event, or `None` when monitoring cannot
-    /// continue. Transient errors are resolved internally.
+    /// continue. Transient errors are resolved internally, so `None` generally implies a fatal
+    /// error condition.
     ///
     /// # Cancel safety
     ///
