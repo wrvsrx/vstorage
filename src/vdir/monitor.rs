@@ -28,8 +28,9 @@ impl VdirMonitor {
     /// # Errors
     ///
     /// If an error occurs setting up the underlying filesystem watcher.
+    #[allow(unused)] // Only Linux uses params, others are not implemented.
     pub fn new(storage: &VdirStorage) -> Result<VdirMonitor> {
-        let (sender, receiver) = mpsc::channel(1);
+        let (sender, receiver) = mpsc::channel::<Event>(1);
 
         #[cfg(target_os = "linux")]
         {
