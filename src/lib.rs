@@ -214,6 +214,12 @@ pub struct Error {
 }
 
 impl Error {
+    /// Return the kind of this error.
+    #[must_use]
+    pub fn kind(&self) -> &ErrorKind {
+        &self.kind
+    }
+
     /// Return the backtrace for this error.
     ///
     /// A backtrace is not always available, see documentation for the [`::std::backtrace`] module.
