@@ -66,8 +66,8 @@ async fn run_interval_task(mut timer: Interval, sender: mpsc::Sender<Event>) {
     loop {
         timer.tick().await;
         if sender.send(Event::General).await.is_err() {
-            debug!("Interval ticker stopping; sender dropped.");
-            break; // receiver dropped
+            debug!("Interval ticker stopping; receiver dropped.");
+            break;
         }
     }
 }
