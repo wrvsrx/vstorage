@@ -137,6 +137,7 @@ pub(super) async fn run_inotify_task(
             // Event without a name is for watched directory itself.
             if inotify_event.mask.contains(EventMask::DELETE_SELF) {
                 warn!("Storage directory was deleted; inotify watcher bailing.");
+                return;
             }
 
             continue;
