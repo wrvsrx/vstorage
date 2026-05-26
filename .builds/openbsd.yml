@@ -1,0 +1,24 @@
+# Copyright 2023-2026 Hugo Osvaldo Barrera
+#
+# SPDX-License-Identifier: ISC
+
+image: openbsd/7.8
+packages:
+  - rust
+  - rust-rustfmt
+  - rust-clippy
+sources:
+  - https://git.sr.ht/~whynothugo/vstorage
+environment:
+  CARGO_TERM_COLOR: always
+triggers:
+  - action: email
+    condition: failure
+    to: Hugo Osvaldo Barrera <hugo@whynothugo.nl>
+tasks:
+  - no-cargo-deny: |
+      # cargo-deny is not packaged on OpenBSD
+      sed -i /cargo-deny/d vstorage/Makefile
+  - check: |
+      cd vstorage
+      make check
