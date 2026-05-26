@@ -333,7 +333,7 @@ impl Storage for VdirStorage {
     ///
     /// On Linux, uses `inotify` to watch for filesystem changes. Due to limitations of the
     /// `inotify` subsystem, it is possible that some events are silently lost. To compensate for
-    /// these, the monitor shall yield a [`Event::General`] shall be emitted.
+    /// these, the monitor shall yield a [`Event::General`][general] shall be emitted.
     ///
     /// [general]: [crate::watch::Event::General]
     ///
