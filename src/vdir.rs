@@ -523,18 +523,17 @@ mod tests {
     use std::{
         fs::{create_dir_all, write},
         str::FromStr,
-        time::Duration,
     };
+
+    use tempfile::tempdir;
+    use tokio::fs::read_to_string;
 
     use crate::{
         CollectionId, ErrorKind, Href,
         base::{CreateItemOptions, Item, Storage},
         property::Property,
         vdir::{ItemKind, VdirStorage, build_collection_path, build_item_path},
-        watch::{Event, EventKind},
     };
-    use tempfile::tempdir;
-    use tokio::fs::read_to_string;
 
     #[tokio::test]
     async fn missing_displayname() {
@@ -796,7 +795,11 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(target_os = "linux")]
     async fn monitor_item_deletion() {
+        use crate::watch::{Event, EventKind};
+        use std::time::Duration;
+
         let path = tempdir().unwrap();
 
         let storage = VdirStorage::builder(path.path().to_path_buf().try_into().unwrap())
@@ -845,6 +848,21 @@ mod tests {
                 }
                 EventKind::Delete => {} // OK
             },
+        }
+    }
+
+    #[tokio::test]
+    #[cfg(not(target_os = "linux"))]
+    async fn monitor_unsupported() {
+        let path = tempdir().unwrap();
+
+        let storage = VdirStorage::builder(path.path().to_path_buf().try_into().unwrap())
+            .unwrap()
+            .build(ItemKind::Calendar);
+
+        match storage.monitor().await {
+            Ok(_) => panic!("Expected ErrorKind::Unsupported, but monitor succeeded"),
+            Err(e) => assert_eq!(e.kind, ErrorKind::Unsupported),
         }
     }
 }
