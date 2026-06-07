@@ -29,6 +29,7 @@ impl VdirMonitor {
     ///
     /// If an error occurs setting up the underlying filesystem watcher.
     #[allow(unused)] // Only Linux uses params, others are not implemented.
+    #[allow(clippy::unused_async)] // Non-Linux has no await points.
     pub async fn new(storage: &VdirStorage) -> Result<VdirMonitor> {
         let (sender, receiver) = mpsc::channel::<Event>(1);
 
