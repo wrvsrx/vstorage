@@ -6,8 +6,8 @@ use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::{FutureExt as _, StreamExt as _};
 use inotify::{EventMask, EventStream, Inotify, WatchMask};
 use log::{error, info, warn};
-use std::{collections::HashMap, fs::read_dir, time::Duration};
-use tokio::{sync::mpsc, time::sleep};
+use std::{collections::HashMap, time::Duration};
+use tokio::{fs::read_dir, sync::mpsc, time::sleep};
 
 use crate::{
     ErrorKind, Result,
@@ -21,7 +21,7 @@ pub(super) struct Watcher {
     watched_collections: HashMap<i32, String>,
 }
 
-pub(super) fn init_inotify(path: &Utf8Path) -> Result<Watcher> {
+pub(super) async fn init_inotify(path: &Utf8Path) -> Result<Watcher> {
     let inotify = Inotify::init().map_err(|err| ErrorKind::Io.error(err))?;
     let mut watched_collections = HashMap::new();
 
@@ -31,16 +31,18 @@ pub(super) fn init_inotify(path: &Utf8Path) -> Result<Watcher> {
         .add(path, WatchMask::CREATE | WatchMask::DELETE)
         .map_err(|err| ErrorKind::Io.error(err))?;
 
-    // FIXME: blocking I/O.
-
     // Discover and watch all existing collection subdirectories
-    let entries = match read_dir(path) {
+    let mut entries = match read_dir(path).await {
         Ok(entries) => entries,
         Err(e) => return Err(ErrorKind::Io.error(e)),
     };
 
-    for entry in entries.flatten() {
-        let metadata = match entry.metadata() {
+    while let Some(next) = entries.next_entry().await.transpose() {
+        let entry = match next {
+            Ok(entry) => entry,
+            Err(e) => return Err(ErrorKind::Io.error(e)),
+        };
+        let metadata = match entry.metadata().await {
             Ok(metadata) => metadata,
             Err(e) => return Err(ErrorKind::Io.error(e)),
         };
@@ -99,7 +101,7 @@ pub(super) async fn run_inotify_task(
             Some(Err(err)) => {
                 error!("Error reading from inotify: {err}");
                 // Dropping the old instance will close it properly.
-                match init_inotify(&path) {
+                match init_inotify(&path).await {
                     Ok(w) => {
                         info!("Re-initialised inotify listener");
                         watcher = w;

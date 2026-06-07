@@ -29,7 +29,7 @@ impl VdirMonitor {
     ///
     /// If an error occurs setting up the underlying filesystem watcher.
     #[allow(unused)] // Only Linux uses params, others are not implemented.
-    pub fn new(storage: &VdirStorage) -> Result<VdirMonitor> {
+    pub async fn new(storage: &VdirStorage) -> Result<VdirMonitor> {
         let (sender, receiver) = mpsc::channel::<Event>(1);
 
         #[cfg(target_os = "linux")]
@@ -38,7 +38,7 @@ impl VdirMonitor {
 
             let path = storage.path.clone();
             let extension = storage.extension.clone();
-            let inotify_watcher = init_inotify(&path)?;
+            let inotify_watcher = init_inotify(&path).await?;
             tokio::spawn(async move {
                 // Emit initial Event::General after inotify is set up.
                 if sender.send(Event::General).await.is_err() {

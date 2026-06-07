@@ -342,7 +342,9 @@ impl Storage for VdirStorage {
     /// Returns [`ErrorKind::Unsupported`] on platforms where filesystem watching is not yet
     /// implemented..
     async fn monitor(&self) -> Result<Box<dyn StorageMonitor>> {
-        VdirMonitor::new(self).map(|m| Box::new(m) as Box<dyn StorageMonitor>)
+        VdirMonitor::new(self)
+            .await
+            .map(|m| Box::new(m) as Box<dyn StorageMonitor>)
     }
 }
 
