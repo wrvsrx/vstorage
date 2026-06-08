@@ -28,8 +28,8 @@ impl VdirMonitor {
     /// # Errors
     ///
     /// If an error occurs setting up the underlying filesystem watcher.
-    #[allow(unused)] // Only Linux uses params, others are not implemented.
-    #[allow(clippy::unused_async)] // Non-Linux has no await points.
+    #[allow(unused)] // Parameters are unused on platforms with no monitor implementation.
+    #[allow(clippy::unused_async)] // No await points on platform with no monitor implementation.
     pub async fn new(storage: &VdirStorage) -> Result<VdirMonitor> {
         let (sender, receiver) = mpsc::channel::<Event>(1);
 
@@ -51,7 +51,24 @@ impl VdirMonitor {
             return Ok(VdirMonitor { receiver });
         }
 
-        // TODO: kqueue (or other platform-specific) backend here.
+        #[cfg(any(
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly"
+        ))]
+        {
+            use crate::vdir::kqueue::run_kqueue_task;
+
+            let path = storage.path.clone();
+            std::thread::spawn(move || {
+                run_kqueue_task(&sender, &path);
+            });
+
+            return Ok(VdirMonitor { receiver });
+        }
+
+        // Insert any  other platform-specific backend here.
 
         #[allow(unreachable_code)]
         Err(ErrorKind::Unsupported.into())

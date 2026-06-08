@@ -39,6 +39,13 @@ use crate::{
     watch::StorageMonitor,
 };
 
+#[cfg(any(
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
+mod kqueue;
 #[cfg(target_os = "linux")]
 mod linux;
 mod monitor;
@@ -797,7 +804,13 @@ mod tests {
     }
 
     #[tokio::test]
-    #[cfg(target_os = "linux")]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "openbsd",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
     async fn monitor_item_deletion() {
         use crate::watch::{Event, EventKind};
         use std::time::Duration;
@@ -843,18 +856,95 @@ mod tests {
             .await
             .unwrap();
         match event.unwrap() {
-            Event::General => panic!("Expected deletion event, got general event"),
-            Event::Specific(e) => match e.kind {
-                EventKind::Change => {
-                    panic!("Expected deletion event, got creation event.")
+            Event::General => panic!("Expected specific event, got general event"),
+            Event::Specific(e) => {
+                // Linux yields an event pointing directly to the item itself.
+                #[cfg(target_os = "linux")]
+                {
+                    assert_eq!(e.href, item_version.href);
+                    assert_eq!(e.kind, EventKind::Delete);
                 }
-                EventKind::Delete => {} // OK
-            },
+                // BSD yields an event pointing to the item's collection.
+                #[cfg(any(
+                    target_os = "openbsd",
+                    target_os = "freebsd",
+                    target_os = "netbsd",
+                    target_os = "dragonfly"
+                ))]
+                {
+                    assert_eq!(e.href, collection.href().as_str());
+                    assert_eq!(e.kind, EventKind::Change);
+                }
+            }
         }
     }
 
     #[tokio::test]
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(
+        target_os = "openbsd",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
+    async fn monitor_kqueue_basic() {
+        use crate::watch::{Event, EventKind};
+        use std::time::Duration;
+
+        let path = tempdir().unwrap();
+
+        let storage = VdirStorage::builder(path.path().to_path_buf().try_into().unwrap())
+            .unwrap()
+            .build(ItemKind::Calendar);
+
+        let collection = storage.create_collection("test-calendar").await.unwrap();
+
+        let mut monitor = storage.monitor().await.unwrap();
+
+        // Initial general event.
+        assert_eq!(Event::General, monitor.next_event().await.unwrap());
+
+        // Create an item after monitor is running.
+        let item_content = [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//test//test//EN",
+            "BEGIN:VEVENT",
+            "UID:test-event-123",
+            "DTSTAMP:20250101T120000Z",
+            "DTSTART:20250101T140000Z",
+            "SUMMARY:Test Event",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ]
+        .join("\r\n");
+        let item = item_content.into();
+        let _item_version = storage
+            .create_item(collection.href(), &item, CreateItemOptions::default())
+            .await
+            .unwrap();
+
+        let event = tokio::time::timeout(Duration::from_secs(2), monitor.next_event())
+            .await
+            .unwrap()
+            .unwrap();
+        match event {
+            Event::General => panic!("Expected specific event, got general event"),
+            // TODO: extend test for Linux.
+            Event::Specific(e) => {
+                assert_eq!(e.href, collection.href().as_str());
+                assert_eq!(e.kind, EventKind::Change);
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "openbsd",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    )))]
     async fn monitor_unsupported() {
         let path = tempdir().unwrap();
 

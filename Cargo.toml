@@ -47,6 +47,9 @@ vparser = "1.1.0"
 [target.'cfg(target_os = "linux")'.dependencies]
 inotify = "0.11.0"
 
+[target.'cfg(any(target_os = "openbsd", target_os = "freebsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
+kqueue = "1.2"
+
 [dev-dependencies]
 anyhow = "1.0.71"
 tempfile = "3.3.0"
