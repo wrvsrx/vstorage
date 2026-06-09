@@ -9,8 +9,12 @@ use std::sync::Arc;
 
 use log::warn;
 
+use crate::ErrorKind;
+use crate::property::Property;
+use crate::sync::Mode;
 use crate::sync::items::SideState;
 use crate::sync::mapping::ResolvedMapping;
+use crate::sync::operation::PropertyOp;
 use crate::sync::{
     declare::{OnDelete, OnEmpty, StoragePair},
     operation::{CollectionOp, MappingUidSource, Operation},
@@ -20,9 +24,7 @@ use crate::sync::{
 
 use tokio::sync::mpsc::Sender;
 
-use super::{
-    PlanError, items::items_for_collection, property::load_and_create_property_operations,
-};
+use super::{PlanError, items::items_for_collection};
 
 /// Error during plan generation for a single collection.
 #[derive(Debug, thiserror::Error)]
@@ -174,7 +176,7 @@ pub(super) async fn generate_collection_operations(
 
     let skip_properties = deletion.is_some();
     if !skip_properties {
-        let props = load_and_create_property_operations(
+        let props = generate_property_operations(
             &mapping,
             &mapping_uid_source,
             pair,
@@ -220,6 +222,7 @@ pub(super) async fn generate_collection_operations(
 }
 
 /// Decision about what operations are needed for a collection.
+/// This is a simple data-holder for passing around data.
 struct CollectionPlan {
     /// None if no-op or in case of deletion.
     op: Option<CollectionOp>,
@@ -357,4 +360,62 @@ fn determine_collection_operation(
             }
         }
     }
+}
+
+/// Load properties and generate property operations.
+async fn generate_property_operations(
+    mapping: &Arc<ResolvedMapping>,
+    mapping_uid: &MappingUidSource,
+    pair: &StoragePair,
+    status: Option<&StatusDatabase>,
+    deletion_completion: Option<&DeletionBarrier>,
+    mode: &dyn Mode,
+) -> Result<Vec<PropertyOp>, PlanError> {
+    let (props_a, props_b) = match tokio::try_join!(
+        pair.storage_a().list_properties(mapping.a().href()),
+        pair.storage_b().list_properties(mapping.b().href()),
+    ) {
+        Ok((a, b)) => (a, b),
+        Err(error) => {
+            // If storage doesn't support properties or doesn't exist, return empty.
+            if let ErrorKind::DoesNotExist | ErrorKind::Unsupported = error.kind {
+                return Ok(Vec::new());
+            }
+            return Err(error.into());
+        }
+    };
+
+    let props_status = match (status, mapping_uid) {
+        (Some(s), MappingUidSource::Immediate(u)) => s.list_properties_for_collection(*u)?,
+        _ => Vec::new(),
+    };
+
+    let mut all_props =
+        HashMap::<Property, (Option<String>, Option<String>, Option<String>)>::new();
+    for p in props_a {
+        all_props.entry(p.property).or_default().0 = Some(p.value);
+    }
+    for p in props_b {
+        all_props.entry(p.property).or_default().1 = Some(p.value);
+    }
+    for p in props_status {
+        all_props.entry(p.property).or_default().2 = Some(p.value);
+    }
+
+    let mut operations = Vec::new();
+    for (property, values) in all_props {
+        if let Some(op) = mode.decide_property_action(
+            property,
+            values.0,
+            values.1,
+            values.2,
+            mapping,
+            mapping_uid,
+            deletion_completion,
+        ) {
+            operations.push(op);
+        }
+    }
+
+    Ok(operations)
 }

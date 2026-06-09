@@ -9,7 +9,6 @@
 mod collection;
 pub(crate) mod items;
 mod mapping;
-mod property;
 
 use std::{pin::Pin, sync::Arc, task::Context, task::Poll};
 
