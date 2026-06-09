@@ -123,6 +123,7 @@ impl Plan {
     }
 }
 
+/// Background task which yields operations via a channel.
 async fn run_plan_generator(
     tx: mpsc::Sender<Result<Operation, PlanError>>,
     pair: StoragePair,

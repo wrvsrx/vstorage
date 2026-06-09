@@ -13,11 +13,10 @@ use crate::{
     base::{CollectionChanges, Storage},
     sync::{
         items::SideState,
+        plan::PlanError,
         status::{ItemState, MappingUid, Side, StatusDatabase},
     },
 };
-
-use super::PlanError;
 
 /// Result of fetching items for a collection.
 #[derive(Default)]
@@ -27,8 +26,6 @@ pub(crate) struct ItemsForCollectionResult {
     /// New sync token if incremental sync is available.
     pub new_sync_token: Option<String>,
 }
-
-// Fetching ===================================================================
 
 /// Returns the state of all items for a collection as [`SideState`].
 ///
