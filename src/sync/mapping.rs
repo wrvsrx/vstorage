@@ -9,7 +9,7 @@ use crate::{CollectionId, Href, sync::Side};
 /// Mapping of two collections, resolved based on the storage's current state.
 ///
 /// Identifies which two collections (one from each storage) are mapped to each other.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedMapping {
     pub(crate) alias: String,
     pub(crate) a: ResolvedCollection,

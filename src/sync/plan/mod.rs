@@ -7,6 +7,7 @@
 //! Handles the generation of synchronisation operations.
 
 mod collection;
+pub mod incremental;
 pub(crate) mod items;
 mod mapping;
 
@@ -19,16 +20,19 @@ use crate::{
     Href,
     sync::{
         Side,
+        declare::StoragePair,
         mapping::ResolvedMapping,
         operation::Operation,
         ordering::CompletionDroppedError,
-        plan::collection::{GenerateError, generate_collection_operations},
+        plan::{
+            collection::{GenerateError, generate_collection_operations},
+            mapping::create_mappings_for_pair,
+        },
         status::{FindStaleMappingsError, MappingUid, StatusDatabase, StatusError},
     },
 };
 
-use self::mapping::create_mappings_for_pair;
-use super::declare::StoragePair;
+pub use incremental::IncrementalPlan;
 
 /// Error that occurs when planning synchronisation operations.
 #[derive(thiserror::Error, Debug)]
@@ -80,7 +84,7 @@ pub enum PlanError {
 ///
 /// It is safe to run operations concurrently; operations contain handles to ensure dependant
 /// operations wait for others before running.
-pub struct Plan(mpsc::Receiver<Result<Operation, PlanError>>);
+pub struct Plan(pub(self) mpsc::Receiver<Result<Operation, PlanError>>);
 
 impl Plan {
     /// Create a new plan for a given storage pair.
