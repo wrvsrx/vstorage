@@ -12,20 +12,22 @@ mod mapping;
 mod property;
 mod stream;
 
-use std::{future::Future, pin::Pin, sync::Arc, task::Context, task::Poll};
+use std::{pin::Pin, sync::Arc, task::Context, task::Poll};
 
 use futures_util::Stream;
+use tokio::sync::mpsc;
 
 use crate::{
     Href,
     sync::{
+        mapping::ResolvedMapping,
         operation::Operation,
         ordering::CompletionDroppedError,
-        status::{FindStaleMappingsError, Side, StatusDatabase, StatusError},
+        status::{FindStaleMappingsError, MappingUid, Side, StatusDatabase, StatusError},
     },
 };
 
-use self::{mapping::create_mappings_for_pair, stream::PlanStreamState};
+use self::mapping::create_mappings_for_pair;
 use super::declare::StoragePair;
 
 pub use stream::resolve_conflicts;
@@ -66,9 +68,6 @@ pub enum PlanError {
     CompletionDropped(#[from] CompletionDroppedError),
 }
 
-// Type alias for readability.
-type PlanStreamOutput = Option<(Result<Operation, PlanError>, PlanStreamState)>;
-
 /// Stream generating actions that would synchronise a pair of storages.
 ///
 /// In order to inspect the stream or export it into a human-readable format, collect it into
@@ -83,7 +82,7 @@ type PlanStreamOutput = Option<(Result<Operation, PlanError>, PlanStreamState)>;
 ///
 /// It is safe to run operations concurrently; operations contain handles to ensure dependant
 /// operations wait for others before running.
-pub struct Plan(Option<Pin<Box<dyn Future<Output = PlanStreamOutput> + Send + 'static>>>);
+pub struct Plan(mpsc::Receiver<Result<Operation, PlanError>>);
 
 impl Plan {
     /// Create a new plan for a given storage pair.
@@ -114,15 +113,46 @@ impl Plan {
             }
         }
 
-        let state = PlanStreamState {
+        let (tx, rx) = mpsc::channel(4);
+
+        tokio::spawn(run_plan_generator(
+            tx,
             pair,
             status,
-            mappings: mappings.into_iter(),
-            current_collection: None,
+            mappings,
             stale_mappings,
-        };
+        ));
 
-        Ok(Plan(Some(Box::pin(state.next_operation()))))
+        Ok(Plan(rx))
+    }
+}
+
+async fn run_plan_generator(
+    tx: mpsc::Sender<Result<Operation, PlanError>>,
+    pair: StoragePair,
+    status: Option<Arc<StatusDatabase>>,
+    mappings: Vec<Arc<ResolvedMapping>>,
+    stale_mappings: Option<Vec<MappingUid>>,
+) {
+    if let Some(stale_uids) = stale_mappings {
+        let op = Operation::FlushStaleMappings { stale_uids };
+        if tx.send(Ok(op)).await.is_err() {
+            return;
+        }
+    }
+
+    for mapping in mappings {
+        match collection::generate_collection_operations(&tx, &pair, mapping, status.as_deref())
+            .await
+        {
+            Ok(()) => {} // Continue.
+            Err(collection::GenerateError::Plan(e)) => {
+                if tx.send(Err(e)).await.is_err() {
+                    return;
+                }
+            }
+            Err(collection::GenerateError::ChannelClosed) => return,
+        }
     }
 }
 
@@ -130,23 +160,7 @@ impl Stream for Plan {
     type Item = Result<Operation, PlanError>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let this = self.as_mut().get_mut();
-
-        let Some(ref mut fut) = this.0 else {
-            return Poll::Ready(None);
-        };
-
-        match fut.as_mut().poll(cx) {
-            Poll::Ready(Some((result, new_state))) => {
-                this.0 = Some(Box::pin(new_state.next_operation()));
-                Poll::Ready(Some(result))
-            }
-            Poll::Ready(None) => {
-                this.0 = None;
-                Poll::Ready(None)
-            }
-            Poll::Pending => Poll::Pending,
-        }
+        self.0.poll_recv(cx)
     }
 }
 

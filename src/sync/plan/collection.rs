@@ -4,7 +4,7 @@
 
 //! Collection operation generation.
 
-use std::collections::{HashMap, hash_map};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use log::warn;
@@ -13,154 +13,210 @@ use crate::sync::items::SideState;
 use crate::sync::mapping::ResolvedMapping;
 use crate::sync::{
     declare::{OnDelete, OnEmpty, StoragePair},
-    mode::Mode,
-    operation::{CollectionOp, MappingUidSource, Operation, PropertyOp},
+    operation::{CollectionOp, MappingUidSource, Operation},
     ordering::{DeletionBarrier, completion_pair},
-    status::{MappingUid, Side, StatusDatabase},
+    status::{MappingUid, Side, StatusDatabase, StatusError},
 };
+
+use tokio::sync::mpsc::Sender;
 
 use super::{
     PlanError, items::items_for_collection, property::load_and_create_property_operations,
 };
 
-/// State for a single collection's operation generation.
-///
-/// Each field acts as implicit phase state: once consumed (via `Option::take()` or iterator
-/// exhaustion), subsequent calls to [`Self::next_operation`] fall through to later phases.
-pub(super) struct CollectionGenerator {
-    mode: Arc<dyn Mode>,
-    // Collection operation state.
-    collection_op: Option<CollectionOp>,
-    collection_deletion: Option<CollectionOp>,
-    mapping_uid_source: MappingUidSource,
-    deletion_barrier: Option<DeletionBarrier>,
-    // Item data (buffered, algorithmically required).
-    items_by_uid: hash_map::IntoIter<String, (Option<SideState>, Option<SideState>)>,
-    // Property data (lazily loaded).
-    properties: Option<std::vec::IntoIter<PropertyOp>>,
-    // Mapping for this collection.
-    pub(super) mapping: Arc<ResolvedMapping>,
-    // Sync tokens from incremental sync.
-    pub(super) new_sync_token_a: Option<String>,
-    pub(super) new_sync_token_b: Option<String>,
+/// Error during plan generation for a single collection.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum GenerateError {
+    /// A genuine error planning operations for this collection.
+    #[error(transparent)]
+    Plan(#[from] PlanError),
+    /// The receiver was dropped; the task should exit cleanly.
+    #[error("receiver dropped")]
+    ChannelClosed,
 }
 
-impl CollectionGenerator {
-    /// Create a `CollectionGenerator` for a single collection.
-    ///
-    /// Performs the initial data loading for generating operations for a single collection.
-    #[allow(clippy::too_many_lines)]
-    pub(super) async fn new(
-        pair: &StoragePair,
-        mapping: Arc<ResolvedMapping>,
-        status: Option<&StatusDatabase>,
-    ) -> Result<Option<CollectionGenerator>, PlanError> {
-        let mapping_uid = status
-            .map(|s| s.get_mapping_uid(mapping.a().href(), mapping.b().href()))
-            .transpose()?
-            .flatten();
+impl From<StatusError> for GenerateError {
+    fn from(e: StatusError) -> Self {
+        GenerateError::Plan(e.into())
+    }
+}
 
-        let (result_a, result_b) = tokio::try_join!(
-            items_for_collection(
-                status,
-                pair.storage_a().as_ref(),
-                mapping.a().href(),
-                Side::A,
-                mapping_uid
-            ),
-            items_for_collection(
-                status,
-                pair.storage_b().as_ref(),
-                mapping.b().href(),
-                Side::B,
-                mapping_uid
-            ),
-        )?;
+/// Generate all operations for a single collection and send them into the channel.
+///
+/// Returns `Ok(())` when the collection is fully processed or the receiver has been dropped.
+/// Returns `Err` only for fatal errors (storage or status database failures).
+#[allow(clippy::too_many_lines)]
+pub(super) async fn generate_collection_operations(
+    tx: &Sender<Result<Operation, PlanError>>,
+    pair: &StoragePair,
+    mapping: Arc<ResolvedMapping>,
+    status: Option<&StatusDatabase>,
+) -> Result<(), GenerateError> {
+    let mapping_uid = status
+        .map(|s| s.get_mapping_uid(mapping.a().href(), mapping.b().href()))
+        .transpose()?
+        .flatten();
 
-        let items_a = result_a.items;
-        let items_b = result_b.items;
-        let new_sync_token_a = result_a.new_sync_token;
-        let new_sync_token_b = result_b.new_sync_token;
+    let (result_a, result_b) = tokio::try_join!(
+        items_for_collection(
+            status,
+            pair.storage_a().as_ref(),
+            mapping.a().href(),
+            Side::A,
+            mapping_uid
+        ),
+        items_for_collection(
+            status,
+            pair.storage_b().as_ref(),
+            mapping.b().href(),
+            Side::B,
+            mapping_uid
+        ),
+    )?;
 
-        let status_uids = match (status, mapping_uid) {
-            (Some(s), Some(m)) => {
-                let uids = s.all_uids(m)?;
-                if !uids.is_empty() && pair.on_empty == OnEmpty::Skip {
-                    // Status has entries and we've been told to skip emptying
-                    if items_a.is_empty() && !items_b.is_empty() {
-                        warn!(
-                            "Collection {} has been emptied on storage a.",
-                            mapping.alias
-                        );
-                        return Ok(None);
-                    }
-                    if !items_a.is_empty() && items_b.is_empty() {
-                        warn!(
-                            "Collection {} has been emptied on storage b.",
-                            mapping.alias
-                        );
-                        return Ok(None);
-                    }
+    let items_a = result_a.items;
+    let items_b = result_b.items;
+    let new_sync_token_a = result_a.new_sync_token;
+    let new_sync_token_b = result_b.new_sync_token;
+
+    let status_uids = match (status, mapping_uid) {
+        (Some(s), Some(m)) => {
+            let uids = s.all_uids(m)?;
+            if !uids.is_empty() && pair.on_empty == OnEmpty::Skip {
+                // Status has entries and we've been told to skip emptying.
+                if items_a.is_empty() && !items_b.is_empty() {
+                    warn!(
+                        "Collection {} has been emptied on storage a.",
+                        mapping.alias
+                    );
+                    return Ok(());
                 }
-                uids
+                if !items_a.is_empty() && items_b.is_empty() {
+                    warn!(
+                        "Collection {} has been emptied on storage b.",
+                        mapping.alias
+                    );
+                    return Ok(());
+                }
             }
-            _ => Vec::with_capacity(0),
+            uids
+        }
+        _ => Vec::with_capacity(0),
+    };
+
+    let CollectionPlan {
+        op,
+        deletion,
+        deletion_barrier,
+        mapping_uid_source,
+    } = determine_collection_operation(
+        mapping.a.exists,
+        mapping.b.exists,
+        mapping_uid,
+        pair.on_delete,
+        mapping.clone(),
+    );
+
+    // Ensure that tokens are only applied after all other collection operations.
+    let deletion_barrier = deletion_barrier.or_else(|| {
+        if new_sync_token_a.is_some() || new_sync_token_b.is_some() {
+            Some(DeletionBarrier::new())
+        } else {
+            None
+        }
+    });
+
+    // Implicitly deduplicate UIDs across both sides and status.
+    let mut items_by_uid = HashMap::<String, (Option<SideState>, Option<SideState>)>::new();
+    for item in items_a {
+        let uid = item.state().uid.clone();
+        items_by_uid.entry(uid).or_default().0 = Some(item);
+    }
+    for item in items_b {
+        let uid = item.state().uid.clone();
+        items_by_uid.entry(uid).or_default().1 = Some(item);
+    }
+    for uid in status_uids {
+        items_by_uid.entry(uid).or_default();
+    }
+
+    if let Some(op) = op {
+        tx.send(Ok(Operation::Collection(op)))
+            .await
+            .map_err(|_| GenerateError::ChannelClosed)?;
+    }
+
+    for (uid, (side_a, side_b)) in items_by_uid {
+        let previous = match (status, mapping_uid_source.immediate()) {
+            (Some(s), Some(m)) => s.get_item_hash_by_uid(m, &uid)?,
+            _ => None,
         };
 
-        let CollectionPlan {
-            op,
-            deletion,
-            deletion_barrier,
-            mapping_uid_source,
-        } = determine_collection_operation(
-            mapping.a.exists,
-            mapping.b.exists,
-            mapping_uid,
-            pair.on_delete,
-            mapping.clone(),
-        );
-
-        // Ensure that tokens are only applied after all other collection operations.
-        let deletion_barrier = deletion_barrier.or_else(|| {
-            if new_sync_token_a.is_some() || new_sync_token_b.is_some() {
-                Some(DeletionBarrier::new())
-            } else {
-                None
-            }
-        });
-
-        // Implicitly deduplicate UIDs across both sides and status.
-        let mut items_by_uid = HashMap::<String, (Option<SideState>, Option<SideState>)>::new();
-        for item in items_a {
-            let uid = item.state().uid.clone();
-            items_by_uid.entry(uid).or_default().0 = Some(item);
+        if let Some(item_op) = pair.mode.decide_item_action(
+            side_a,
+            side_b,
+            previous,
+            &mapping,
+            mapping_uid_source.clone(),
+            deletion_barrier.as_ref(),
+        ) {
+            tx.send(Ok(Operation::Item(item_op)))
+                .await
+                .map_err(|_| GenerateError::ChannelClosed)?;
         }
-        for item in items_b {
-            let uid = item.state().uid.clone();
-            items_by_uid.entry(uid).or_default().1 = Some(item);
-        }
-        for uid in status_uids {
-            items_by_uid.entry(uid).or_default();
-        }
-
-        Ok(Some(CollectionGenerator {
-            collection_op: op,
-            collection_deletion: deletion,
-            mapping_uid_source,
-            deletion_barrier,
-            items_by_uid: items_by_uid.into_iter(),
-            properties: None,
-            mapping,
-            mode: pair.mode.clone(),
-            new_sync_token_a,
-            new_sync_token_b,
-        }))
     }
 
-    /// Returns true if properties should be skipped.
-    fn skip_properties(&self) -> bool {
-        self.collection_deletion.is_some()
+    let skip_properties = deletion.is_some();
+    if !skip_properties {
+        let props = load_and_create_property_operations(
+            &mapping,
+            mapping_uid_source.immediate(),
+            pair,
+            status,
+            deletion_barrier.as_ref(),
+            &*pair.mode,
+        )
+        .await?;
+
+        for op in props {
+            tx.send(Ok(Operation::Property(op)))
+                .await
+                .map_err(|_| GenerateError::ChannelClosed)?;
+        }
     }
+
+    // Sync token ops (barrier is guaranteed to exist when tokens are present).
+    if let Some(barrier) = deletion_barrier.as_ref() {
+        if let Some(token) = new_sync_token_a {
+            tx.send(Ok(Operation::Collection(CollectionOp::StoreSyncToken {
+                mapping_uid: mapping_uid_source.clone(),
+                side: Side::A,
+                token,
+                wait_for_items: barrier.wait_handle(),
+            })))
+            .await
+            .map_err(|_| GenerateError::ChannelClosed)?;
+        }
+        if let Some(token) = new_sync_token_b {
+            tx.send(Ok(Operation::Collection(CollectionOp::StoreSyncToken {
+                mapping_uid: mapping_uid_source.clone(),
+                side: Side::B,
+                token,
+                wait_for_items: barrier.wait_handle(),
+            })))
+            .await
+            .map_err(|_| GenerateError::ChannelClosed)?;
+        }
+    }
+
+    // Collection deletion.
+    if let Some(op) = deletion {
+        tx.send(Ok(Operation::Collection(op)))
+            .await
+            .map_err(|_| GenerateError::ChannelClosed)?;
+    }
+
+    Ok(())
 }
 
 /// Decision about what operations are needed for a collection.
@@ -300,97 +356,5 @@ fn determine_collection_operation(
                 }
             }
         }
-    }
-}
-
-impl CollectionGenerator {
-    /// Generate the next operation from a collection's state.
-    ///
-    /// Returns `Some(operation)` if there's a next operation for this collection,
-    /// or `None` if the collection is exhausted.
-    ///
-    /// Each phase's data is consumed as it is yielded (`Option::take()`, iterator exhaustion),
-    /// so subsequent calls naturally fall through to the next phase.
-    pub(super) async fn next_operation(
-        &mut self,
-        pair: &StoragePair,
-        status: Option<&StatusDatabase>,
-    ) -> Option<Result<Operation, PlanError>> {
-        // Collection creation/save op.
-        if let Some(op) = self.collection_op.take() {
-            return Some(Ok(Operation::Collection(op)));
-        }
-
-        // Item ops (one per call, iterator resumes where it left off).
-        for (uid, (side_a, side_b)) in self.items_by_uid.by_ref() {
-            let previous = match (status, self.mapping_uid_source.immediate()) {
-                (Some(s), Some(m)) => match s.get_item_hash_by_uid(m, &uid) {
-                    Ok(prev) => prev,
-                    Err(e) => return Some(Err(e.into())),
-                },
-                _ => None,
-            };
-
-            if let Some(item_op) = self.mode.decide_item_action(
-                side_a,
-                side_b,
-                previous,
-                &self.mapping,
-                self.mapping_uid_source.clone(),
-                self.deletion_barrier.as_ref(),
-            ) {
-                return Some(Ok(Operation::Item(item_op)));
-            }
-        }
-
-        // Property ops (lazily loaded on first entry, then iterated).
-        if !self.skip_properties() {
-            if self.properties.is_none() {
-                match load_and_create_property_operations(
-                    &self.mapping,
-                    self.mapping_uid_source.immediate(),
-                    pair,
-                    status,
-                    self.deletion_barrier.as_ref(),
-                    &*self.mode,
-                )
-                .await
-                {
-                    Ok(props) => self.properties = Some(props.into_iter()),
-                    Err(e) => return Some(Err(e)),
-                }
-            }
-
-            if let Some(op) = self.properties.as_mut().and_then(Iterator::next) {
-                return Some(Ok(Operation::Property(op)));
-            }
-        }
-
-        // Sync token ops (barrier is guaranteed to exist when tokens are present).
-        if let Some(barrier) = self.deletion_barrier.as_ref() {
-            if let Some(token) = self.new_sync_token_a.take() {
-                return Some(Ok(Operation::Collection(CollectionOp::StoreSyncToken {
-                    mapping_uid: self.mapping_uid_source.clone(),
-                    side: Side::A,
-                    token,
-                    wait_for_items: barrier.wait_handle(),
-                })));
-            }
-            if let Some(token) = self.new_sync_token_b.take() {
-                return Some(Ok(Operation::Collection(CollectionOp::StoreSyncToken {
-                    mapping_uid: self.mapping_uid_source.clone(),
-                    side: Side::B,
-                    token,
-                    wait_for_items: barrier.wait_handle(),
-                })));
-            }
-        }
-
-        // Collection deletion.
-        if let Some(op) = self.collection_deletion.take() {
-            return Some(Ok(Operation::Collection(op)));
-        }
-
-        None
     }
 }

@@ -4,67 +4,14 @@
 
 //! Stream-based plan generation.
 
-use std::sync::Arc;
-
 use futures_util::stream::{Stream, StreamExt};
 
 use crate::sync::{
     conflict::ConflictResolver,
-    declare::StoragePair,
-    mapping::ResolvedMapping,
     operation::{ItemOp, Operation, PropertyOp, PropertyOpKind},
-    status::{MappingUid, StatusDatabase},
 };
 
-use super::{PlanError, collection::CollectionGenerator};
-
-/// Internal state for the Plan stream implementation.
-pub(super) struct PlanStreamState {
-    pub(super) pair: StoragePair,
-    pub(super) status: Option<Arc<StatusDatabase>>,
-    pub(super) mappings: std::vec::IntoIter<Arc<ResolvedMapping>>,
-    pub(super) current_collection: Option<CollectionGenerator>,
-    pub(super) stale_mappings: Option<Vec<MappingUid>>,
-}
-
-impl PlanStreamState {
-    pub(super) async fn next_operation(
-        mut self,
-    ) -> Option<(Result<Operation, PlanError>, PlanStreamState)> {
-        if let Some(stale_uids) = self.stale_mappings.take() {
-            return Some((Ok(Operation::FlushStaleMappings { stale_uids }), self));
-        }
-
-        loop {
-            if let Some(ref mut collection) = self.current_collection {
-                if let Some(result) = collection
-                    .next_operation(&self.pair, self.status.as_deref())
-                    .await
-                {
-                    return Some((result, self));
-                }
-                // Current collection is exhausted, move to next.
-                self.current_collection = None;
-            }
-
-            if let Some(mapping) = self.mappings.next() {
-                // No current collection or it's exhausted, try the next one.
-
-                match CollectionGenerator::new(&self.pair, mapping, self.status.as_deref()).await {
-                    Ok(Some(collection_plan)) => {
-                        self.current_collection = Some(collection_plan);
-                        // Next loop will yield operation from this collection.
-                    }
-                    Ok(None) => {} // Collection skipped.
-                    Err(e) => return Some((Err(e), self)),
-                }
-            } else {
-                // No more mappings, stream is exhausted
-                return None;
-            }
-        }
-    }
-}
+use super::PlanError;
 
 /// Wrap a stream of operations to automatically resolve conflicts.
 ///
