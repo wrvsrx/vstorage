@@ -41,6 +41,16 @@ impl From<StatusError> for GenerateError {
     }
 }
 
+/// Send a single operation into the channel.
+async fn send_op(
+    tx: &Sender<Result<Operation, PlanError>>,
+    op: Operation,
+) -> Result<(), GenerateError> {
+    tx.send(Ok(op))
+        .await
+        .map_err(|_| GenerateError::ChannelClosed)
+}
+
 /// Generate all operations for a single collection and send them into the channel.
 ///
 /// Returns `Ok(())` when the collection is fully processed or the receiver has been dropped.
@@ -141,9 +151,7 @@ pub(super) async fn generate_collection_operations(
     }
 
     if let Some(op) = op {
-        tx.send(Ok(Operation::Collection(op)))
-            .await
-            .map_err(|_| GenerateError::ChannelClosed)?;
+        send_op(tx, Operation::Collection(op)).await?;
     }
 
     for (uid, (side_a, side_b)) in items_by_uid {
@@ -160,9 +168,7 @@ pub(super) async fn generate_collection_operations(
             mapping_uid_source.clone(),
             deletion_barrier.as_ref(),
         ) {
-            tx.send(Ok(Operation::Item(item_op)))
-                .await
-                .map_err(|_| GenerateError::ChannelClosed)?;
+            send_op(tx, Operation::Item(item_op)).await?;
         }
     }
 
@@ -179,41 +185,35 @@ pub(super) async fn generate_collection_operations(
         .await?;
 
         for op in props {
-            tx.send(Ok(Operation::Property(op)))
-                .await
-                .map_err(|_| GenerateError::ChannelClosed)?;
+            send_op(tx, Operation::Property(op)).await?;
         }
     }
 
     // Sync token ops (barrier is guaranteed to exist when tokens are present).
     if let Some(barrier) = deletion_barrier.as_ref() {
         if let Some(token) = new_sync_token_a {
-            tx.send(Ok(Operation::Collection(CollectionOp::StoreSyncToken {
+            let op = Operation::Collection(CollectionOp::StoreSyncToken {
                 mapping_uid: mapping_uid_source.clone(),
                 side: Side::A,
                 token,
                 wait_for_items: barrier.wait_handle(),
-            })))
-            .await
-            .map_err(|_| GenerateError::ChannelClosed)?;
+            });
+            send_op(tx, op).await?;
         }
         if let Some(token) = new_sync_token_b {
-            tx.send(Ok(Operation::Collection(CollectionOp::StoreSyncToken {
+            let op = Operation::Collection(CollectionOp::StoreSyncToken {
                 mapping_uid: mapping_uid_source.clone(),
                 side: Side::B,
                 token,
                 wait_for_items: barrier.wait_handle(),
-            })))
-            .await
-            .map_err(|_| GenerateError::ChannelClosed)?;
+            });
+            send_op(tx, op).await?;
         }
     }
 
     // Collection deletion.
     if let Some(op) = deletion {
-        tx.send(Ok(Operation::Collection(op)))
-            .await
-            .map_err(|_| GenerateError::ChannelClosed)?;
+        send_op(tx, Operation::Collection(op)).await?;
     }
 
     Ok(())
