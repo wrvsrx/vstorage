@@ -4,7 +4,7 @@
 
 //! Collection mapping types.
 
-use crate::{CollectionId, Href, sync::status::Side};
+use crate::{CollectionId, Href, sync::Side};
 
 /// Mapping of two collections, resolved based on the storage's current state.
 ///

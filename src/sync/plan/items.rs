@@ -12,9 +12,10 @@ use crate::{
     ErrorKind, Href,
     base::{CollectionChanges, Storage},
     sync::{
+        Side,
         items::SideState,
         plan::PlanError,
-        status::{ItemState, MappingUid, Side, StatusDatabase},
+        status::{ItemState, MappingUid, StatusDatabase},
     },
 };
 

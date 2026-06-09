@@ -42,3 +42,40 @@ pub use error::SyncError;
 pub use mode::Mode;
 pub use one_way::OneWaySync;
 pub use two_way::TwoWaySync;
+
+/// Storages are synchronised between two "sides", 'a' or 'b'.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Side {
+    /// Side `a` from the sync pair.
+    ///
+    /// Serialised into the status database as `0`.
+    A,
+    /// Side `b` from the sync pair.
+    B,
+}
+
+impl Side {
+    /// Return the opposite side for this one.
+    #[must_use]
+    pub fn opposite(self) -> Side {
+        match self {
+            Side::A => Side::B,
+            Side::B => Side::A,
+        }
+    }
+
+    /// Returns a human-friendly representation (i.e.: `a` or `b`).
+    #[must_use]
+    pub fn as_char(self) -> char {
+        match self {
+            Side::A => 'a',
+            Side::B => 'b',
+        }
+    }
+}
+
+impl std::fmt::Display for Side {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_char().fmt(f)
+    }
+}

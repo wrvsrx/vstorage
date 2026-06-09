@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::{
     property::Property,
     sync::{
-        items::SideState, mapping::ResolvedMapping, mode::Mode, operation::StatusAction,
+        Side, items::SideState, mapping::ResolvedMapping, mode::Mode, operation::StatusAction,
         status::StatusVersions,
     },
 };
@@ -18,7 +18,7 @@ use super::{
         StorageWrite, WriteItem, resource_name,
     },
     ordering::{DeletionBarrier, DeletionCompletionHandle},
-    status::{ItemPairStatus, Side},
+    status::ItemPairStatus,
 };
 
 /// One-way synchronisation mode (A -> B).

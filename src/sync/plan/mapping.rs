@@ -13,9 +13,9 @@ use crate::{
     base::Storage,
     disco::{DiscoveredCollection, Discovery},
     sync::{
+        Side,
         declare::{CollectionDescription, StoragePair, SyncedCollection},
         mapping::{ResolvedCollection, ResolvedMapping},
-        status::Side,
     },
 };
 

@@ -8,17 +8,21 @@ use futures_util::stream::{StreamExt, TryStreamExt};
 use std::path::Path;
 use std::sync::Arc;
 use tempfile::tempdir;
-use vstorage::ItemKind;
-use vstorage::base::{CreateItemOptions, Storage};
-use vstorage::sync::plan::Plan;
-use vstorage::sync::{
-    conflict::{KeepSideResolver, resolve_conflicts},
-    declare::{OnDelete, OnEmpty, StoragePair, SyncedCollection},
-    execute::Executor,
-    operation::{ItemOp, Operation},
-    status::{Side, StatusDatabase},
+
+use vstorage::{
+    ItemKind,
+    base::{CreateItemOptions, Storage},
+    sync::{
+        Side,
+        conflict::{KeepSideResolver, resolve_conflicts},
+        declare::{OnDelete, OnEmpty, StoragePair, SyncedCollection},
+        execute::Executor,
+        operation::{ItemOp, Operation},
+        plan::Plan,
+        status::StatusDatabase,
+    },
+    vdir::VdirStorage,
 };
-use vstorage::vdir::VdirStorage;
 
 use common::{minimal_icalendar, minimal_icalendar_with_uid};
 

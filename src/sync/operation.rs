@@ -13,6 +13,7 @@ use crate::{
     base::{ItemHash, ItemVersion},
     property::Property,
     sync::{
+        Side,
         conflict::ConflictInfo,
         items::ItemSource,
         mapping::ResolvedMapping,
@@ -20,7 +21,7 @@ use crate::{
             CompletionDroppedError, CompletionHandle, DeletionCompletionHandle, DeletionWaitHandle,
             WaitHandle,
         },
-        status::{MappingUid, Side, StatusVersions},
+        status::{MappingUid, StatusVersions},
     },
 };
 

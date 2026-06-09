@@ -11,15 +11,15 @@ use log::warn;
 
 use crate::ErrorKind;
 use crate::property::Property;
-use crate::sync::Mode;
 use crate::sync::items::SideState;
 use crate::sync::mapping::ResolvedMapping;
 use crate::sync::operation::PropertyOp;
+use crate::sync::{Mode, Side};
 use crate::sync::{
     declare::{OnDelete, OnEmpty, StoragePair},
     operation::{CollectionOp, MappingUidSource, Operation},
     ordering::{DeletionBarrier, completion_pair},
-    status::{MappingUid, Side, StatusDatabase, StatusError},
+    status::{MappingUid, StatusDatabase, StatusError},
 };
 
 use tokio::sync::mpsc::Sender;

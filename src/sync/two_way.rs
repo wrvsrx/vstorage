@@ -9,6 +9,7 @@ use log::warn;
 use crate::{
     property::Property,
     sync::{
+        Side,
         items::{ItemWithData, SideState},
         mapping::ResolvedMapping,
         mode::Mode,
@@ -24,7 +25,6 @@ use super::{
         StorageWrite, WriteItem, resource_name,
     },
     ordering::{DeletionBarrier, DeletionCompletionHandle},
-    status::Side,
 };
 
 /// Two-way bidirectional synchronisation mode.

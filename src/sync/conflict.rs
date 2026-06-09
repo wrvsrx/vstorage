@@ -12,6 +12,7 @@ use crate::{
     Href,
     property::Property,
     sync::{
+        Side,
         items::ItemWithData,
         mapping::ResolvedMapping,
         operation::{
@@ -19,7 +20,7 @@ use crate::{
             StorageWrite, WriteItem,
         },
         plan::PlanError,
-        status::{MappingUid, Side, StatusVersions},
+        status::{MappingUid, StatusVersions},
     },
 };
 
@@ -167,10 +168,10 @@ mod test {
     use crate::{
         CollectionId, ItemKind,
         sync::{
+            Side,
             declare::{OnEmpty, StoragePair, SyncedCollection},
             operation::{CollectionOp, ItemOp, Operation},
             plan::Plan,
-            status::Side,
         },
         vdir::VdirStorage,
     };

@@ -8,6 +8,7 @@ use crate::{
     Etag, Href,
     base::{ItemHash, ItemHashError, ItemVersion},
     property::{self, Property},
+    sync::Side,
 };
 
 // const SCHEMA_VERSION: i64 = 3;
@@ -40,43 +41,6 @@ pub enum StatusError {
 #[derive(thiserror::Error, Debug)]
 #[error("Finding stale mapping: {0}")]
 pub struct FindStaleMappingsError(#[from] sqlite::Error);
-
-/// Storages are synchronised between two "sides", 'a' or 'b'.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Side {
-    /// Side `a` from the sync pair.
-    ///
-    /// Serialised into the status database as `0`.
-    A,
-    /// Side `b` from the sync pair.
-    B,
-}
-
-impl Side {
-    /// Return the opposite side for this one.
-    #[must_use]
-    pub fn opposite(self) -> Side {
-        match self {
-            Side::A => Side::B,
-            Side::B => Side::A,
-        }
-    }
-
-    /// Returns a human-friendly representation (i.e.: `a` or `b`).
-    #[must_use]
-    pub fn as_char(self) -> char {
-        match self {
-            Side::A => 'a',
-            Side::B => 'b',
-        }
-    }
-}
-
-impl std::fmt::Display for Side {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.as_char().fmt(f)
-    }
-}
 
 /// State for an item at some point in time.
 #[derive(PartialEq, Clone, Debug)]

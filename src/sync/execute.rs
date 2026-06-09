@@ -13,6 +13,7 @@ use crate::{
     base::{CreateItemOptions, ItemVersion, Storage},
     disco::DiscoveredCollection,
     sync::{
+        Side,
         operation::{DeleteItem, StatusAction, StatusOnly, StatusWrite, StorageWrite, WriteItem},
         ordering::CompletionDroppedError,
     },
@@ -23,7 +24,7 @@ use super::{
     mapping::ResolvedMapping,
     operation::{CollectionOp, ItemOp, Operation, PropertyOp, PropertyOpKind},
     plan::PlanError,
-    status::{MappingUid, Side, StatusDatabase, StatusError},
+    status::{MappingUid, StatusDatabase, StatusError},
 };
 
 /// Executes a plan or individual actions.

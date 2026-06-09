@@ -18,10 +18,11 @@ use tokio::sync::mpsc;
 use crate::{
     Href,
     sync::{
+        Side,
         mapping::ResolvedMapping,
         operation::Operation,
         ordering::CompletionDroppedError,
-        status::{FindStaleMappingsError, MappingUid, Side, StatusDatabase, StatusError},
+        status::{FindStaleMappingsError, MappingUid, StatusDatabase, StatusError},
     },
 };
 
