@@ -5,17 +5,17 @@
 //! Monitor a storage for changes as they occur.
 use futures_util::future::BoxFuture;
 
-use crate::Href;
+use crate::{Href, property::Property};
 
 /// Monitors a storage for live events.
 ///
-/// Implementations shall yield [`Event::General`] whenever changes have happened, but the
+/// Implementations shall yield [`Event::Storage`] whenever changes have happened, but the
 /// underlying interfaces don't provide enough information to determine which items changed.
 /// This includes (but is not limited to) disconnection or buffer full.
 ///
 /// Monitors MUST yield events for changes that have occurred since the last access to this
 /// storage. If this is unknown (e.g.: no state is preserved between executions), an
-/// [`Event::General`] must be emitted immediately upon the first call to
+/// [`Event::Storage`] must be emitted immediately upon the first call to
 /// [`StorageMonitor::next_event`].
 ///
 /// # See also
@@ -44,32 +44,22 @@ pub enum Event {
     ///
     /// Indicates that something has changed, but there is insufficient information to determine
     /// what changed. The entire storage should be re-scanned to manually find changes.
-    General,
-    /// Details of exactly what changed are known.
-    Specific(SpecificEvent),
-}
-
-/// Specific event on a given resource or collection.
-///
-/// See also: [`Event`].
-#[derive(Debug, PartialEq)]
-pub struct SpecificEvent {
-    /// The location of the resource.
-    pub href: Href,
-    /// The type of event that occurred on the resource.
-    pub kind: EventKind,
+    Storage,
+    /// Collection changed.
+    Collection(Href, EventKind),
+    /// Item changed. First `Href` is collection href, second is item href.
+    Item(Href, Href, EventKind),
+    /// Collection property changed.
+    Property(Href, Property, EventKind),
 }
 
 /// Kind of event.
 ///
-/// See: [`SpecificEvent`].
+/// See: [`Event`].
 #[derive(Debug, PartialEq)]
 pub enum EventKind {
-    /// A new element was created or an existing one was modified.
+    /// New element was created or existing one was modified.
     Change,
-    /// A previously seen element has been deleted.
+    /// Previously seen element has been deleted.
     Delete,
-    // /// A property has changed.
-    // Property { name: String },
-    // Unknown,
 }

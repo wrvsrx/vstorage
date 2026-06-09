@@ -15,7 +15,7 @@ use kqueue::{EventData, EventFilter, FilterFlag, Ident, Vnode, Watcher};
 use log::{debug, error, trace, warn};
 use tokio::sync::mpsc::Sender;
 
-use crate::watch::{Event, EventKind, SpecificEvent};
+use crate::watch::{Event, EventKind};
 
 const VNODE_FLAGS: FilterFlag = FilterFlag::NOTE_WRITE
     .union(FilterFlag::NOTE_EXTEND)
@@ -77,7 +77,7 @@ fn run_kqueue_inner(sender: &Sender<Event>, path: &Utf8PathBuf) -> Result<(), ()
     let mut state = init(path)?;
 
     // Initial event after setting up filesystem watch.
-    if sender.blocking_send(Event::General).is_err() {
+    if sender.blocking_send(Event::Storage).is_err() {
         return Err(());
     }
 
@@ -117,7 +117,7 @@ fn run_kqueue_inner(sender: &Sender<Event>, path: &Utf8PathBuf) -> Result<(), ()
                 return Err(());
             }
 
-            if sender.blocking_send(Event::General).is_err() {
+            if sender.blocking_send(Event::Storage).is_err() {
                 return Err(());
             }
 
@@ -137,10 +137,7 @@ fn run_kqueue_inner(sender: &Sender<Event>, path: &Utf8PathBuf) -> Result<(), ()
                 EventKind::Change
             };
 
-            if sender
-                .blocking_send(Event::Specific(SpecificEvent { href, kind }))
-                .is_err()
-            {
+            if sender.blocking_send(Event::Collection(href, kind)).is_err() {
                 return Err(());
             }
         } else {
@@ -262,10 +259,7 @@ fn rescan_collections(
     for collection_path in to_remove {
         if let Some(watch) = state.remove_collection(&collection_path) {
             sender
-                .blocking_send(Event::Specific(SpecificEvent {
-                    href: watch.href,
-                    kind: EventKind::Delete,
-                }))
+                .blocking_send(Event::Collection(watch.href, EventKind::Delete))
                 .map_err(|_| ())?;
         }
     }

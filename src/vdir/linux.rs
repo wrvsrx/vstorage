@@ -6,12 +6,13 @@ use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::{FutureExt as _, StreamExt as _};
 use inotify::{EventMask, EventStream, Inotify, WatchMask};
 use log::{error, info, warn};
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, str::FromStr, time::Duration};
 use tokio::{fs::read_dir, sync::mpsc, time::sleep};
 
 use crate::{
     ErrorKind, Result,
-    watch::{Event, EventKind, SpecificEvent},
+    property::Property,
+    watch::{Event, EventKind},
 };
 
 pub(super) struct Watcher {
@@ -19,17 +20,22 @@ pub(super) struct Watcher {
     // Mapping to determine the corresponding directory for each event.
     // Keep them as string since they need to be converted before storing them and after each read.
     watched_collections: HashMap<i32, String>,
+    // Reverse mapping for efficient lookup by name.
+    collection_wds: HashMap<String, i32>,
+    root_wd: i32,
 }
 
 pub(super) async fn init_inotify(path: &Utf8Path) -> Result<Watcher> {
     let inotify = Inotify::init().map_err(|err| ErrorKind::Io.error(err))?;
     let mut watched_collections = HashMap::new();
+    let mut collection_wds = HashMap::new();
 
     // Watch the storage root for collection-level changes
-    inotify
+    let root_wd = inotify
         .watches()
         .add(path, WatchMask::CREATE | WatchMask::DELETE)
         .map_err(|err| ErrorKind::Io.error(err))?;
+    let root_wd = root_wd.get_watch_descriptor_id();
 
     // Discover and watch all existing collection subdirectories
     let mut entries = match read_dir(path).await {
@@ -64,7 +70,9 @@ pub(super) async fn init_inotify(path: &Utf8Path) -> Result<Watcher> {
                     ) {
                         Ok(wd) => {
                             info!("Watching collection: {file_name}");
-                            watched_collections.insert(wd.get_watch_descriptor_id(), file_name);
+                            let wd_id = wd.get_watch_descriptor_id();
+                            watched_collections.insert(wd_id, file_name.clone());
+                            collection_wds.insert(file_name, wd_id);
                         }
                         Err(err) => {
                             warn!("Failed to watch collection {file_name}: {err}");
@@ -86,13 +94,15 @@ pub(super) async fn init_inotify(path: &Utf8Path) -> Result<Watcher> {
     Ok(Watcher {
         events,
         watched_collections,
+        collection_wds,
+        root_wd,
     })
 }
 
 pub(super) async fn run_inotify_task(
     sender: mpsc::Sender<Event>,
     path: Utf8PathBuf,
-    extension: String,
+    ext: String,
     mut watcher: Watcher,
 ) {
     loop {
@@ -113,7 +123,7 @@ pub(super) async fn run_inotify_task(
                         continue;
                     }
                 }
-                if sender.send(Event::General).await.is_err() {
+                if sender.send(Event::Storage).await.is_err() {
                     return;
                 }
                 continue;
@@ -129,7 +139,7 @@ pub(super) async fn run_inotify_task(
         if inotify_event.mask.contains(EventMask::Q_OVERFLOW) {
             // Drain the queue to discard stale events.
             while let Some(Ok(_)) = watcher.events.next().now_or_never().flatten() {}
-            if sender.send(Event::General).await.is_err() {
+            if sender.send(Event::Storage).await.is_err() {
                 return;
             }
             continue;
@@ -138,14 +148,29 @@ pub(super) async fn run_inotify_task(
         let Some(name) = inotify_event.name else {
             // Event without a name is for watched directory itself.
             if inotify_event.mask.contains(EventMask::DELETE_SELF) {
-                warn!("Storage directory was deleted; inotify watcher bailing.");
-                return;
+                let wd_id = inotify_event.wd.get_watch_descriptor_id();
+                if wd_id == watcher.root_wd {
+                    warn!("Storage directory was deleted; inotify watcher bailing.");
+                    return;
+                }
+                if let Some(collection_name) = watcher.watched_collections.remove(&wd_id) {
+                    watcher.collection_wds.remove(&collection_name);
+                    if sender
+                        .send(Event::Collection(collection_name, EventKind::Delete))
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
             }
-
             continue;
         };
 
-        let name_str = match name.into_string() {
+        if name.as_encoded_bytes().first() == Some(&b'.') {
+            continue;
+        }
+        let name = match name.into_string() {
             Ok(s) => s,
             Err(os) => {
                 error!(
@@ -158,33 +183,76 @@ pub(super) async fn run_inotify_task(
 
         let wd_id = inotify_event.wd.get_watch_descriptor_id();
 
-        if let Some(collection_name) = watcher.watched_collections.get(&wd_id) {
-            // Event in a collection subdirectory. This is an item event
-            if !name_str.ends_with(&format!(".{extension}")) {
-                continue; // Irrelevant file
-            }
-            let href = format!("{collection_name}/{name_str}");
-            let event = if inotify_event.mask.contains(EventMask::DELETE) {
-                Event::Specific(SpecificEvent {
-                    href,
-                    kind: EventKind::Delete,
-                })
-            } else {
-                Event::Specific(SpecificEvent {
-                    href,
-                    kind: EventKind::Change,
-                })
-            };
-            if sender.send(event).await.is_err() {
-                return;
-            }
+        let result = if let Some(collection) = watcher.watched_collections.get(&wd_id) {
+            handle_collection_event(&sender, collection, &name, &ext, &inotify_event.mask).await
         } else {
-            // Event at storage root. New/deleted collection?
-            if sender.send(Event::General).await.is_err() {
-                return;
-            }
+            handle_root_event(&sender, &mut watcher, &path, &name, &inotify_event.mask).await
+        };
+        if result.is_err() {
+            return;
         }
     }
+}
+
+async fn handle_collection_event(
+    sender: &mpsc::Sender<Event>,
+    collection_name: &str,
+    name_str: &str,
+    extension: &str,
+    mask: &EventMask,
+) -> Result<(), ()> {
+    let kind = if mask.contains(EventMask::DELETE) {
+        EventKind::Delete
+    } else {
+        EventKind::Change
+    };
+    if name_str.ends_with(&format!(".{extension}")) {
+        let href = format!("{collection_name}/{name_str}");
+        sender
+            .send(Event::Item(collection_name.to_string(), href, kind))
+            .await
+            .map_err(|_| ())?;
+    } else if let Ok(property) = Property::from_str(name_str) {
+        sender
+            .send(Event::Property(collection_name.to_string(), property, kind))
+            .await
+            .map_err(|_| ())?;
+    } // else: irrelevant file.
+    Ok(())
+}
+
+async fn handle_root_event(
+    sender: &mpsc::Sender<Event>,
+    watcher: &mut Watcher,
+    path: &Utf8Path,
+    name_str: &str,
+    mask: &EventMask,
+) -> Result<(), ()> {
+    if mask.contains(EventMask::CREATE) {
+        let collection_path = path.join(name_str);
+        match tokio::fs::metadata(&collection_path).await {
+            Ok(meta) if meta.is_dir() => {
+                sender
+                    .send(Event::Collection(name_str.to_string(), EventKind::Change))
+                    .await
+                    .map_err(|_| ())?;
+            }
+            _ => {
+                sender.send(Event::Storage).await.map_err(|_| ())?;
+            }
+        }
+    } else if mask.contains(EventMask::DELETE) {
+        if let Some(wd_id) = watcher.collection_wds.remove(name_str) {
+            watcher.watched_collections.remove(&wd_id);
+            sender
+                .send(Event::Collection(name_str.to_string(), EventKind::Delete))
+                .await
+                .map_err(|_| ())?;
+        }
+    } else {
+        sender.send(Event::Storage).await.map_err(|_| ())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -211,8 +279,8 @@ mod test {
 
         let mut monitor = storage_a.monitor().await.unwrap();
 
-        // Initial general event.
-        assert_eq!(Event::General, monitor.next_event().await.unwrap());
+        // Initial storage event.
+        assert_eq!(Event::Storage, monitor.next_event().await.unwrap());
 
         drop(path_a); // Removes directory;
         // Event for the directory deletion.

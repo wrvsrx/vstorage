@@ -17,7 +17,7 @@ use super::VdirStorage;
 /// # Quirks
 ///
 /// Due to limitations of the underlying platform-specific interfaces, it's possible that some
-/// events are missed. When this happens, an [`Event::General`] is returned.
+/// events are missed. When this happens, an [`Event::Storage`] is returned.
 pub struct VdirMonitor {
     receiver: Receiver<Event>,
 }
@@ -41,8 +41,8 @@ impl VdirMonitor {
             let extension = storage.extension.clone();
             let inotify_watcher = init_inotify(&path).await?;
             tokio::spawn(async move {
-                // Emit initial Event::General after inotify is set up.
-                if sender.send(Event::General).await.is_err() {
+                // Emit initial Event::Storage after inotify is set up.
+                if sender.send(Event::Storage).await.is_err() {
                     return;
                 }
                 run_inotify_task(sender, path, extension, inotify_watcher).await;

@@ -340,9 +340,9 @@ impl Storage for VdirStorage {
     ///
     /// On Linux, uses `inotify` to watch for filesystem changes. Due to limitations of the
     /// `inotify` subsystem, it is possible that some events are silently lost. To compensate for
-    /// these, the monitor shall yield a [`Event::General`][general] shall be emitted.
+    /// these, the monitor shall yield a [`Event::Storage`][storage] shall be emitted.
     ///
-    /// [general]: [crate::watch::Event::General]
+    /// [storage]: [crate::watch::Event::Storage]
     ///
     /// # Errors
     ///
@@ -844,8 +844,8 @@ mod tests {
 
         let mut monitor = storage.monitor().await.unwrap();
 
-        // Initial general event.
-        assert_eq!(Event::General, monitor.next_event().await.unwrap());
+        // Initial storage event.
+        assert_eq!(Event::Storage, monitor.next_event().await.unwrap());
 
         // Delete via filesystem.
         let item_path = path.path().join(&item_version.href);
@@ -856,36 +856,36 @@ mod tests {
             .await
             .unwrap();
         match event.unwrap() {
-            Event::General => panic!("Expected specific event, got general event"),
-            Event::Specific(e) => {
+            Event::Storage => panic!("Expected specific event, got storage event"),
+            Event::Item(collection_href, href, kind) => {
                 // Linux yields an event pointing directly to the item itself.
-                #[cfg(target_os = "linux")]
-                {
-                    assert_eq!(e.href, item_version.href);
-                    assert_eq!(e.kind, EventKind::Delete);
+                if cfg!(target_os = "linux") {
+                    assert_eq!(collection_href, collection.href().as_str());
+                    assert_eq!(href, item_version.href);
+                    assert_eq!(kind, EventKind::Delete);
+                } else {
+                    panic!("Unexpected item event.");
                 }
+            }
+            Event::Collection(href, kind) => {
                 // BSD yields an event pointing to the item's collection.
-                #[cfg(any(
+                if cfg!(any(
                     target_os = "openbsd",
                     target_os = "freebsd",
                     target_os = "netbsd",
                     target_os = "dragonfly"
-                ))]
-                {
-                    assert_eq!(e.href, collection.href().as_str());
-                    assert_eq!(e.kind, EventKind::Change);
+                )) {
+                    assert_eq!(href, collection.href().as_str());
+                    assert_eq!(kind, EventKind::Change);
+                } else {
+                    panic!("Unexpected collection event.");
                 }
             }
+            Event::Property(..) => panic!("Unexpected property event."),
         }
     }
 
     #[tokio::test]
-    #[cfg(any(
-        target_os = "openbsd",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "dragonfly"
-    ))]
     async fn monitor_kqueue_basic() {
         use crate::watch::{Event, EventKind};
         use std::time::Duration;
@@ -900,8 +900,8 @@ mod tests {
 
         let mut monitor = storage.monitor().await.unwrap();
 
-        // Initial general event.
-        assert_eq!(Event::General, monitor.next_event().await.unwrap());
+        // Initial storage event.
+        assert_eq!(Event::Storage, monitor.next_event().await.unwrap());
 
         // Create an item after monitor is running.
         let item_content = [
@@ -918,7 +918,7 @@ mod tests {
         ]
         .join("\r\n");
         let item = item_content.into();
-        let _item_version = storage
+        let item_version = storage
             .create_item(collection.href(), &item, CreateItemOptions::default())
             .await
             .unwrap();
@@ -928,12 +928,31 @@ mod tests {
             .unwrap()
             .unwrap();
         match event {
-            Event::General => panic!("Expected specific event, got general event"),
+            Event::Storage => panic!("Expected specific event, got storage event."),
             // TODO: extend test for Linux.
-            Event::Specific(e) => {
-                assert_eq!(e.href, collection.href().as_str());
-                assert_eq!(e.kind, EventKind::Change);
+            Event::Collection(href, kind) => {
+                if cfg!(any(
+                    target_os = "openbsd",
+                    target_os = "freebsd",
+                    target_os = "netbsd",
+                    target_os = "dragonfly"
+                )) {
+                    assert_eq!(href, collection.href().as_str());
+                    assert_eq!(kind, EventKind::Change);
+                } else {
+                    panic!("Unexpected collection event.");
+                }
             }
+            Event::Item(collection_href, href, kind) => {
+                if cfg!(target_os = "linux") {
+                    assert_eq!(collection_href, collection.href().as_str());
+                    assert_eq!(href, item_version.href.as_str());
+                    assert_eq!(kind, EventKind::Change);
+                } else {
+                    panic!("Unexpected item event.");
+                }
+            }
+            Event::Property(..) => panic!("Unexpected property event."),
         }
     }
 
