@@ -18,7 +18,7 @@ use super::{
         StorageWrite, WriteItem, resource_name,
     },
     ordering::{DeletionBarrier, DeletionCompletionHandle},
-    status::{ItemPairStatus, MappingUid, Side},
+    status::{ItemPairStatus, Side},
 };
 
 /// One-way synchronisation mode (A -> B).
@@ -59,12 +59,11 @@ impl Mode for OneWaySync {
         value_b: Option<String>,
         previous: Option<String>,
         mapping: &Arc<ResolvedMapping>,
-        mapping_uid: MappingUid,
+        mapping_uid: &MappingUidSource,
         on_complete: Option<&DeletionBarrier>,
     ) -> Option<PropertyOp> {
         let on_complete = on_complete.map(DeletionBarrier::completion_handle);
         let mapping = mapping.clone();
-        let mapping_uid = MappingUidSource::Immediate(mapping_uid);
 
         let kind = match (value_a, value_b, previous) {
             (None, None, None) => unreachable!("property must exist somewhere"),
@@ -81,7 +80,7 @@ impl Mode for OneWaySync {
                         _ => Some(PropertyOp {
                             property,
                             mapping,
-                            mapping_uid,
+                            mapping_uid: mapping_uid.clone(),
                             on_complete,
                             kind: PropertyOpKind::UpdateStatus { value: value_a },
                         }),
@@ -97,7 +96,7 @@ impl Mode for OneWaySync {
         Some(PropertyOp {
             property,
             mapping,
-            mapping_uid,
+            mapping_uid: mapping_uid.clone(),
             on_complete,
             kind,
         })

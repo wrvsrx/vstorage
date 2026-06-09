@@ -176,7 +176,7 @@ pub(super) async fn generate_collection_operations(
     if !skip_properties {
         let props = load_and_create_property_operations(
             &mapping,
-            mapping_uid_source.immediate(),
+            &mapping_uid_source,
             pair,
             status,
             deletion_barrier.as_ref(),

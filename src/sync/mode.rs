@@ -14,7 +14,7 @@ use super::{
     mapping::ResolvedMapping,
     operation::{ItemOp, MappingUidSource, PropertyOp},
     ordering::DeletionBarrier,
-    status::{ItemPairStatus, MappingUid},
+    status::ItemPairStatus,
 };
 use crate::property::Property;
 
@@ -47,7 +47,7 @@ pub trait Mode: Send + Sync {
         value_b: Option<String>,
         previous: Option<String>,
         mapping: &Arc<ResolvedMapping>,
-        mapping_uid: MappingUid,
+        mapping_uid: &MappingUidSource,
         on_complete: Option<&DeletionBarrier>,
     ) -> Option<PropertyOp>;
 }

@@ -13,17 +13,17 @@ use crate::{
         declare::StoragePair,
         mapping::ResolvedMapping,
         mode::Mode,
-        operation::PropertyOp,
+        operation::{MappingUidSource, PropertyOp},
         ordering::DeletionBarrier,
         plan::PlanError,
-        status::{MappingUid, StatusDatabase},
+        status::StatusDatabase,
     },
 };
 
 /// Load properties and create property operations using mode-based approach.
 pub(crate) async fn load_and_create_property_operations(
     mapping: &Arc<ResolvedMapping>,
-    mapping_uid: Option<MappingUid>,
+    mapping_uid: &MappingUidSource,
     pair: &StoragePair,
     status: Option<&StatusDatabase>,
     deletion_completion: Option<&DeletionBarrier>,
@@ -44,13 +44,8 @@ pub(crate) async fn load_and_create_property_operations(
     };
 
     let props_status = match (status, mapping_uid) {
-        (Some(s), Some(u)) => s.list_properties_for_collection(u)?,
+        (Some(s), MappingUidSource::Immediate(u)) => s.list_properties_for_collection(*u)?,
         _ => Vec::new(),
-    };
-
-    // FIXME: properties require mapping_uid. Should require MappingUidSource.
-    let Some(mapping_uid) = mapping_uid else {
-        return Ok(Vec::new());
     };
 
     let mut all_props =
