@@ -10,7 +10,6 @@ mod collection;
 pub(crate) mod items;
 mod mapping;
 mod property;
-mod stream;
 
 use std::{pin::Pin, sync::Arc, task::Context, task::Poll};
 
@@ -29,8 +28,6 @@ use crate::{
 
 use self::mapping::create_mappings_for_pair;
 use super::declare::StoragePair;
-
-pub use stream::resolve_conflicts;
 
 /// Error that occurs when planning synchronisation operations.
 #[derive(thiserror::Error, Debug)]
