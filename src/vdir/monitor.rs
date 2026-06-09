@@ -35,7 +35,7 @@ impl VdirMonitor {
 
         #[cfg(target_os = "linux")]
         {
-            use crate::vdir::linux::{init_inotify, run_inotify_task};
+            use crate::vdir::inotify::{init_inotify, run_inotify_task};
 
             let path = storage.path.clone();
             let extension = storage.extension.clone();

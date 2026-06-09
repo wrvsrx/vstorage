@@ -39,6 +39,8 @@ use crate::{
     watch::StorageMonitor,
 };
 
+#[cfg(target_os = "linux")]
+mod inotify;
 #[cfg(any(
     target_os = "freebsd",
     target_os = "openbsd",
@@ -46,8 +48,6 @@ use crate::{
     target_os = "dragonfly"
 ))]
 mod kqueue;
-#[cfg(target_os = "linux")]
-mod linux;
 mod monitor;
 
 pub use monitor::VdirMonitor;
@@ -858,7 +858,7 @@ mod tests {
         match event.unwrap() {
             Event::Storage => panic!("Expected specific event, got storage event"),
             Event::Item(collection_href, href, kind) => {
-                // Linux yields an event pointing directly to the item itself.
+                // inotify yields an event pointing directly to the item itself.
                 if cfg!(target_os = "linux") {
                     assert_eq!(collection_href, collection.href().as_str());
                     assert_eq!(href, item_version.href);
@@ -868,7 +868,7 @@ mod tests {
                 }
             }
             Event::Collection(href, kind) => {
-                // BSD yields an event pointing to the item's collection.
+                // kqueue yields an event pointing to the item's collection.
                 if cfg!(any(
                     target_os = "openbsd",
                     target_os = "freebsd",
@@ -929,7 +929,6 @@ mod tests {
             .unwrap();
         match event {
             Event::Storage => panic!("Expected specific event, got storage event."),
-            // TODO: extend test for Linux.
             Event::Collection(href, kind) => {
                 if cfg!(any(
                     target_os = "openbsd",
