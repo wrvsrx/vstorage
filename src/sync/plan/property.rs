@@ -49,7 +49,7 @@ pub(crate) async fn load_and_create_property_operations(
 
     let props_status = match (status, mapping_uid) {
         (Some(s), Some(u)) => s.list_properties_for_collection(u)?,
-        _ => Vec::with_capacity(0),
+        _ => Vec::new(),
     };
 
     // FIXME: properties require mapping_uid. Should require MappingUidSource.

@@ -101,7 +101,7 @@ pub(super) async fn generate_collection_operations(
             }
             uids
         }
-        _ => Vec::with_capacity(0),
+        _ => Vec::new(),
     };
 
     let CollectionPlan {

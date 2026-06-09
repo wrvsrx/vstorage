@@ -127,7 +127,7 @@ async fn items_via_list(
     } else {
         match storage.get_all_items(collection).await {
             Ok(i) => i,
-            Err(err) if err.kind == ErrorKind::DoesNotExist => Vec::with_capacity(0),
+            Err(err) if err.kind == ErrorKind::DoesNotExist => Vec::new(),
             Err(err) => return Err(PlanError::from(err)),
         }
     };
