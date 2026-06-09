@@ -337,13 +337,11 @@ impl Executor {
         // Status operation.
         match &op.kind {
             PropertyOpKind::Write { value, .. } | PropertyOpKind::UpdateStatus { value } => {
-                self.status
-                    .set_property(mapping_uid, op.property.name(), value)?;
+                self.status.set_property(mapping_uid, op.property, value)?;
                 Ok(Ok(()))
             }
             PropertyOpKind::Delete { .. } | PropertyOpKind::ClearStatus => {
-                self.status
-                    .delete_property(mapping_uid, op.property.name())?;
+                self.status.delete_property(mapping_uid, op.property)?;
                 Ok(Ok(()))
             }
             PropertyOpKind::Conflict { .. } => unreachable!(),

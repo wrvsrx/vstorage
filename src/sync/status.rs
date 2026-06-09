@@ -552,7 +552,7 @@ impl StatusDatabase {
     pub(super) fn set_property(
         &self,
         mapping_uid: MappingUid,
-        property: &str,
+        property: Property,
         value: &str,
     ) -> Result<(), StatusError> {
         let query = concat!(
@@ -561,7 +561,7 @@ impl StatusDatabase {
         );
         let mut statement = self.conn.prepare(query)?;
         statement.bind((":mapping_uid", mapping_uid.0))?;
-        statement.bind((":property", property))?;
+        statement.bind((":property", property.name()))?;
         statement.bind((":value", value))?;
         statement.next()?;
         Ok(())
@@ -570,7 +570,7 @@ impl StatusDatabase {
     pub(super) fn delete_property(
         &self,
         mapping_uid: MappingUid,
-        property: &str,
+        property: Property,
     ) -> Result<(), StatusError> {
         let query = concat!(
             "DELETE FROM properties",
@@ -578,7 +578,7 @@ impl StatusDatabase {
         );
         let mut statement = self.conn.prepare(query)?;
         statement.bind((":mapping_uid", mapping_uid.0))?;
-        statement.bind((":property", property))?;
+        statement.bind((":property", property.name()))?;
         statement.next()?;
         Ok(())
     }
