@@ -4,10 +4,7 @@
 
 //! Property operation planning.
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 use crate::{
     ErrorKind,
@@ -38,12 +35,11 @@ pub(crate) async fn load_and_create_property_operations(
     ) {
         Ok((a, b)) => (a, b),
         Err(error) => {
-            // If storage doesn't support properties or doesn't exist, return empty
-            return if let ErrorKind::DoesNotExist | ErrorKind::Unsupported = error.kind {
-                Ok(Vec::new())
-            } else {
-                Err(error.into())
-            };
+            // If storage doesn't support properties or doesn't exist, return empty.
+            if let ErrorKind::DoesNotExist | ErrorKind::Unsupported = error.kind {
+                return Ok(Vec::new());
+            }
+            return Err(error.into());
         }
     };
 
@@ -57,37 +53,32 @@ pub(crate) async fn load_and_create_property_operations(
         return Ok(Vec::new());
     };
 
-    // Convert to owned collections for easier manipulation
-    // FIXME: a lot of pointless work.
-    let mut values_a: HashMap<Property, String> =
-        props_a.into_iter().map(|p| (p.property, p.value)).collect();
-    let mut values_b: HashMap<Property, String> =
-        props_b.into_iter().map(|p| (p.property, p.value)).collect();
-    let mut previous_values: HashMap<String, String> = props_status
-        .into_iter()
-        .map(|p| (p.property, p.value))
-        .collect();
+    let mut all_props =
+        HashMap::<Property, (Option<String>, Option<String>, Option<String>)>::new();
+    for p in props_a {
+        all_props.entry(p.property).or_default().0 = Some(p.value);
+    }
+    for p in props_b {
+        all_props.entry(p.property).or_default().1 = Some(p.value);
+    }
+    for p in props_status {
+        all_props.entry(p.property).or_default().2 = Some(p.value);
+    }
 
-    // Collect all unique properties
-    let all_props: HashSet<Property> = values_a.keys().chain(values_b.keys()).copied().collect();
-
-    let operations: Vec<PropertyOp> = all_props
-        .into_iter()
-        .filter_map(|property: Property| {
-            let from_a = values_a.remove(&property);
-            let from_b = values_b.remove(&property);
-            let from_status = previous_values.remove(property.name());
-            mode.decide_property_action(
-                property,
-                from_a,
-                from_b,
-                from_status,
-                mapping,
-                mapping_uid,
-                deletion_completion,
-            )
-        })
-        .collect();
+    let mut operations = Vec::new();
+    for (property, values) in all_props {
+        if let Some(op) = mode.decide_property_action(
+            property,
+            values.0,
+            values.1,
+            values.2,
+            mapping,
+            mapping_uid,
+            deletion_completion,
+        ) {
+            operations.push(op);
+        }
+    }
 
     Ok(operations)
 }

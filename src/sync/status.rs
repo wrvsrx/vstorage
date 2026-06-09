@@ -7,6 +7,7 @@ use sqlite::{Connection, ConnectionThreadSafe, OpenFlags, State};
 use crate::{
     Etag, Href,
     base::{ItemHash, ItemHashError, ItemVersion},
+    property::{self, Property},
 };
 
 // const SCHEMA_VERSION: i64 = 3;
@@ -30,6 +31,9 @@ pub enum StatusError {
     /// Indicates either data corruption, or a programming error.
     #[error("Status DB contained an invalid hash")]
     InvalidHash(#[from] ItemHashError),
+    /// Database returned a property that is not valid.
+    #[error("Status DB contained an invalid hash")]
+    InvalidProperty(#[from] property::Invalid),
 }
 
 /// Error finding stale collection mappings.
@@ -136,7 +140,7 @@ impl StatusVersions {
 
 pub(super) struct PropertyStatus {
     // The name of the property
-    pub(super) property: String,
+    pub(super) property: Property,
     pub(super) value: String,
 }
 
@@ -538,7 +542,7 @@ impl StatusDatabase {
         let mut results = Vec::new();
         while let Ok(State::Row) = statement.next() {
             results.push(PropertyStatus {
-                property: statement.read::<String, _>("property")?,
+                property: statement.read::<String, _>("property")?.parse()?,
                 value: statement.read::<String, _>("value")?,
             });
         }

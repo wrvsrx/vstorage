@@ -3,6 +3,8 @@
 //! Storages expose properties for collections. Valid properties vary depending on a storage's
 //! item kind. Items themselves cannot have properties.
 
+use std::str::FromStr;
+
 use crate::ItemKind;
 
 /// Property which can be read, written or unset for collections.
@@ -77,6 +79,37 @@ impl std::fmt::Display for Property {
             Property::DisplayName => f.write_str("display name"),
             Property::Description => f.write_str("description"),
             Property::Order => f.write_str("order"),
+        }
+    }
+}
+
+/// Error type when parsing an invalid string as [`Property`].
+#[derive(Debug, thiserror::Error)]
+#[error("Not a valid property name.")]
+pub struct Invalid;
+
+impl FromStr for Property {
+    type Err = Invalid;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "color" => Ok(Property::Colour),
+            "displayname" => Ok(Property::DisplayName),
+            "description" => Ok(Property::Description),
+            "order" => Ok(Property::Order),
+            _ => Err(Invalid),
+        }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use crate::{ItemKind, property::Property};
+
+    #[test]
+    fn parses_all_values() {
+        for property in Property::known_properties(ItemKind::Calendar) {
+            assert_eq!(&property.name().parse::<Property>().unwrap(), property);
         }
     }
 }
