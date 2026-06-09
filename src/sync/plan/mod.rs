@@ -22,6 +22,7 @@ use crate::{
         mapping::ResolvedMapping,
         operation::Operation,
         ordering::CompletionDroppedError,
+        plan::collection::{GenerateError, generate_collection_operations},
         status::{FindStaleMappingsError, MappingUid, StatusDatabase, StatusError},
     },
 };
@@ -140,16 +141,14 @@ async fn run_plan_generator(
     }
 
     for mapping in mappings {
-        match collection::generate_collection_operations(&tx, &pair, mapping, status.as_deref())
-            .await
-        {
+        match generate_collection_operations(&tx, &pair, mapping, status.as_deref()).await {
             Ok(()) => {} // Continue.
-            Err(collection::GenerateError::Plan(e)) => {
+            Err(GenerateError::Plan(e)) => {
                 if tx.send(Err(e)).await.is_err() {
                     return;
                 }
             }
-            Err(collection::GenerateError::ChannelClosed) => return,
+            Err(GenerateError::ChannelClosed) => return,
         }
     }
 }

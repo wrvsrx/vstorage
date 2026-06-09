@@ -245,7 +245,7 @@ fn determine_collection_operation(
     mapping: Arc<ResolvedMapping>,
 ) -> CollectionPlan {
     match (a_exists, b_exists, mapping_uid) {
-        // Both missing:  create on both sides.
+        // Both missing: create on both sides.
         (false, false, _) => {
             let (completion, wait) = completion_pair();
             CollectionPlan {
