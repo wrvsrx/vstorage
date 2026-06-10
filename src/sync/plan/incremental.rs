@@ -62,7 +62,7 @@ impl IncrementalPlan {
                         push_affected(&mut affected, mapping);
                         // Don't perform separate property-only sync.
                         properties.retain(|(m, _)| {
-                            m.for_side(side).href() == mapping.for_side(side).href()
+                            m.for_side(side).href() != mapping.for_side(side).href()
                         });
                     } else {
                         warn!("Event for unknown collection; falling back to full sync.");
@@ -79,8 +79,8 @@ impl IncrementalPlan {
                         {
                             continue;
                         }
-                        // Skip is property already pending.
-                        if !properties.iter().any(|(m, p)| {
+                        // Skip if property already pending.
+                        if properties.iter().any(|(m, p)| {
                             m.for_side(side).href() == mapping.for_side(side).href()
                                 && *p == property
                         }) {
