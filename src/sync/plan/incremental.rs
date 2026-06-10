@@ -11,12 +11,13 @@ use log::warn;
 use tokio::sync::mpsc;
 
 use crate::{
-    Href,
+    ErrorKind, Href,
+    property::Property,
     sync::{
         Side,
         declare::StoragePair,
         mapping::ResolvedMapping,
-        operation::Operation,
+        operation::{MappingUidSource, Operation, PropertyOp},
         plan::{
             Plan, PlanError,
             collection::{GenerateError, generate_collection_operations},
@@ -47,6 +48,7 @@ impl IncrementalPlan {
     ) -> Result<IncrementalPlan, PlanError> {
         let mappings = create_mappings_for_pair(&pair).await?;
         let mut affected = Vec::new();
+        let mut properties: Vec<(Arc<ResolvedMapping>, Property)> = Vec::new();
         let mut has_storage_event = false;
 
         for event in events {
@@ -55,14 +57,38 @@ impl IncrementalPlan {
                     has_storage_event = true;
                     break;
                 }
-                // FIXME: when a property changes, perform a more focused sync.
-                Event::Collection(col, _) | Event::Item(col, ..) | Event::Property(col, ..) => {
+                Event::Collection(col, _) | Event::Item(col, ..) => {
                     if let Some(mapping) = find_mapping(&mappings, side, &col) {
                         push_affected(&mut affected, mapping);
+                        // Don't perform separate property-only sync.
+                        properties.retain(|(m, _)| {
+                            m.for_side(side).href() == mapping.for_side(side).href()
+                        });
                     } else {
                         warn!("Event for unknown collection; falling back to full sync.");
                         has_storage_event = true;
                         break;
+                    }
+                }
+                Event::Property(col, property, _) => {
+                    if let Some(mapping) = find_mapping(&mappings, side, &col) {
+                        // Skip if full-collection sync is pending.
+                        if affected
+                            .iter()
+                            .any(|m| m.for_side(side).href() == mapping.for_side(side).href())
+                        {
+                            continue;
+                        }
+                        // Skip is property already pending.
+                        if !properties.iter().any(|(m, p)| {
+                            m.for_side(side).href() == mapping.for_side(side).href()
+                                && *p == property
+                        }) {
+                            continue;
+                        }
+                        properties.push((mapping.clone(), property));
+                    } else {
+                        warn!("Property event for unknown collection '{col}'. Ignoring.");
                     }
                 }
             }
@@ -74,7 +100,7 @@ impl IncrementalPlan {
         }
 
         let (tx, rx) = mpsc::channel(4);
-        tokio::spawn(run_generator(tx, pair, status, affected));
+        tokio::spawn(run_generator(tx, pair, status, affected, properties));
 
         Ok(IncrementalPlan(rx))
     }
@@ -106,6 +132,7 @@ async fn run_generator(
     pair: StoragePair,
     status: Option<Arc<StatusDatabase>>,
     mappings: Vec<Arc<ResolvedMapping>>,
+    properties: Vec<(Arc<ResolvedMapping>, Property)>,
 ) {
     for mapping in mappings {
         match generate_collection_operations(&tx, &pair, mapping, status.as_deref()).await {
@@ -118,6 +145,79 @@ async fn run_generator(
             Err(GenerateError::ChannelClosed) => return,
         }
     }
+
+    for (mapping, property) in properties {
+        match generate_single_property_op(&mapping, property, &pair, status.as_deref()).await {
+            Ok(Some(op)) => {
+                if tx.send(Ok(Operation::Property(op))).await.is_err() {
+                    return;
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                if tx.send(Err(e)).await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+async fn generate_single_property_op(
+    mapping: &Arc<ResolvedMapping>,
+    property: Property,
+    pair: &StoragePair,
+    status: Option<&StatusDatabase>,
+) -> Result<Option<PropertyOp>, PlanError> {
+    let Some(status) = status else {
+        warn!("Property sync: unknown collection '{}'.", mapping.alias());
+        return Ok(None);
+    };
+    let Ok(Some(mapping_uid)) = status.get_mapping_uid(mapping.a().href(), mapping.b().href())
+    else {
+        warn!("Property sync: no mapping_uid for '{}'.", mapping.alias());
+        return Ok(None);
+    };
+
+    let value_a = match pair
+        .storage_a()
+        .get_property(mapping.a().href(), property)
+        .await
+    {
+        Ok(v) => v,
+        Err(e) if e.kind == ErrorKind::Unsupported || e.kind == ErrorKind::DoesNotExist => {
+            return Ok(None);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let value_b = match pair
+        .storage_b()
+        .get_property(mapping.b().href(), property)
+        .await
+    {
+        Ok(v) => v,
+        Err(e) if e.kind == ErrorKind::Unsupported || e.kind == ErrorKind::DoesNotExist => {
+            return Ok(None);
+        }
+        Err(e) => return Err(e.into()),
+    };
+
+    let previous = status
+        // TODO: should use new status.get_property() function.
+        .list_properties_for_collection(mapping_uid)?
+        .into_iter()
+        .find(|p| p.property == property)
+        .map(|p| p.value);
+
+    Ok(pair.mode.decide_property_action(
+        property,
+        value_a,
+        value_b,
+        previous,
+        mapping,
+        &MappingUidSource::Immediate(mapping_uid),
+        None,
+    ))
 }
 
 impl Stream for IncrementalPlan {
