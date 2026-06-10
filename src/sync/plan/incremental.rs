@@ -202,12 +202,7 @@ async fn generate_single_property_op(
         Err(e) => return Err(e.into()),
     };
 
-    let previous = status
-        // TODO: should use new status.get_property() function.
-        .list_properties_for_collection(mapping_uid)?
-        .into_iter()
-        .find(|p| p.property == property)
-        .map(|p| p.value);
+    let previous = status.get_property(mapping_uid, property)?;
 
     Ok(pair.mode.decide_property_action(
         property,

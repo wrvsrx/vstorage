@@ -513,6 +513,27 @@ impl StatusDatabase {
         Ok(results)
     }
 
+    pub(super) fn get_property(
+        &self,
+        mapping_uid: MappingUid,
+        property: Property,
+    ) -> Result<Option<String>, StatusError> {
+        let query = concat!(
+            "SELECT value",
+            " FROM properties",
+            " WHERE mapping_uid = :mapping_uid AND property = :property"
+        );
+        let mut statement = self.conn.prepare(query)?;
+        statement.bind((":mapping_uid", mapping_uid.0))?;
+        statement.bind((":property", property.name()))?;
+
+        if let Ok(State::Row) = statement.next() {
+            Ok(Some(statement.read::<String, _>("value")?))
+        } else {
+            Ok(None)
+        }
+    }
+
     pub(super) fn set_property(
         &self,
         mapping_uid: MappingUid,
@@ -747,9 +768,15 @@ impl StatusDatabase {
 
 #[cfg(test)]
 mod test {
-    use crate::{Etag, base::ItemVersion, sync::status::StatusError};
-
-    use super::{MappingUid, Side, StatusDatabase};
+    use crate::{
+        Etag,
+        base::ItemVersion,
+        property::Property,
+        sync::{
+            Side,
+            status::{MappingUid, StatusDatabase, StatusError},
+        },
+    };
 
     #[test]
     fn test_open_non_existant() {
@@ -955,5 +982,47 @@ mod test {
             .get_mapping_uid(&href_a.to_string(), &href_b.to_string())
             .unwrap();
         assert!(gotten_uid.is_none());
+    }
+
+    #[test]
+    fn test_get_property() {
+        let db = StatusDatabase::open_or_create(":memory:").unwrap();
+        let mapping_uid = db.get_or_add_collection("a", "b").unwrap();
+
+        // No property set => None.
+        assert_eq!(
+            db.get_property(mapping_uid, Property::DisplayName).unwrap(),
+            None
+        );
+
+        // Set a property.
+        db.set_property(mapping_uid, Property::DisplayName, "Work")
+            .unwrap();
+        assert_eq!(
+            db.get_property(mapping_uid, Property::DisplayName).unwrap(),
+            Some("Work".into())
+        );
+
+        // Other property still unset.
+        assert_eq!(
+            db.get_property(mapping_uid, Property::Colour).unwrap(),
+            None
+        );
+
+        // Update property.
+        db.set_property(mapping_uid, Property::DisplayName, "Personal")
+            .unwrap();
+        assert_eq!(
+            db.get_property(mapping_uid, Property::DisplayName).unwrap(),
+            Some("Personal".into())
+        );
+
+        // Delete property.
+        db.delete_property(mapping_uid, Property::DisplayName)
+            .unwrap();
+        assert_eq!(
+            db.get_property(mapping_uid, Property::DisplayName).unwrap(),
+            None
+        );
     }
 }
