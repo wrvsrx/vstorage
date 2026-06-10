@@ -2,7 +2,10 @@
 use std::{fs::create_dir_all, path::Path};
 
 use log::{debug, error};
-use sqlite::{Connection, ConnectionThreadSafe, OpenFlags, State};
+use sqlite::{
+    BindableWithIndex, Connection, ConnectionThreadSafe, OpenFlags, ParameterIndex, State,
+    Statement,
+};
 
 use crate::{
     Etag, Href,
@@ -120,6 +123,13 @@ impl MappingUid {
     #[must_use]
     pub fn new_for_test(id: i64) -> Self {
         MappingUid(id)
+    }
+}
+
+impl BindableWithIndex for MappingUid {
+    #[inline]
+    fn bind<T: ParameterIndex>(self, statement: &mut Statement, index: T) -> sqlite::Result<()> {
+        BindableWithIndex::bind(self.0, statement, index)
     }
 }
 
@@ -271,7 +281,7 @@ impl StatusDatabase {
         .collect::<String>();
         let mut statement = self.conn.prepare(query)?;
         statement.bind((1, href))?;
-        statement.bind((2, mapping_uid.0))?;
+        statement.bind((2, mapping_uid))?;
 
         if let Ok(State::Row) = statement.next() {
             let hash: ItemHash = statement.read::<String, _>("hash")?.parse()?;
@@ -304,7 +314,7 @@ impl StatusDatabase {
         );
         let mut statement = self.conn.prepare(query)?;
         statement.bind((1, uid))?;
-        statement.bind((2, mapping_uid.0))?;
+        statement.bind((2, mapping_uid))?;
 
         if let Ok(State::Row) = statement.next() {
             Ok(Some(ItemPairStatus {
@@ -360,7 +370,7 @@ impl StatusDatabase {
     pub(super) fn remove_collection(&self, mapping_uid: MappingUid) -> Result<(), StatusError> {
         let query = "DELETE FROM collections WHERE uid = ?";
         let mut statement = self.conn.prepare(query)?;
-        statement.bind((1, mapping_uid.0))?;
+        statement.bind((1, mapping_uid))?;
         statement.next()?;
         Ok(())
     }
@@ -431,7 +441,7 @@ impl StatusDatabase {
         );
         let mut statement = self.conn.prepare(query)?;
         statement.bind((1, uid))?;
-        statement.bind((2, mapping_uid.0))?;
+        statement.bind((2, mapping_uid))?;
         statement.bind((3, hash.to_string().as_str()))?;
         statement.bind((4, ref_a.href.as_str()))?;
         statement.bind((5, ref_a.etag.as_ref()))?;
@@ -485,7 +495,7 @@ impl StatusDatabase {
     ) -> Result<(), StatusError> {
         let query = "DELETE FROM items WHERE mapping_uid = ? AND ident = ?";
         let mut statement = self.conn.prepare(query)?;
-        statement.bind((1, mapping_uid.0))?;
+        statement.bind((1, mapping_uid))?;
         statement.bind((2, uid))?;
         statement.next()?;
         Ok(())
@@ -501,7 +511,7 @@ impl StatusDatabase {
             " WHERE mapping_uid = :mapping_uid"
         );
         let mut statement = self.conn.prepare(query)?;
-        statement.bind((":mapping_uid", mapping_uid.0))?;
+        statement.bind((":mapping_uid", mapping_uid))?;
 
         let mut results = Vec::new();
         while let Ok(State::Row) = statement.next() {
@@ -524,7 +534,7 @@ impl StatusDatabase {
             " WHERE mapping_uid = :mapping_uid AND property = :property"
         );
         let mut statement = self.conn.prepare(query)?;
-        statement.bind((":mapping_uid", mapping_uid.0))?;
+        statement.bind((":mapping_uid", mapping_uid))?;
         statement.bind((":property", property.name()))?;
 
         if let Ok(State::Row) = statement.next() {
@@ -545,7 +555,7 @@ impl StatusDatabase {
             "VALUES (:mapping_uid, :property, :value)",
         );
         let mut statement = self.conn.prepare(query)?;
-        statement.bind((":mapping_uid", mapping_uid.0))?;
+        statement.bind((":mapping_uid", mapping_uid))?;
         statement.bind((":property", property.name()))?;
         statement.bind((":value", value))?;
         statement.next()?;
@@ -562,7 +572,7 @@ impl StatusDatabase {
             " WHERE mapping_uid = :mapping_uid AND property = :property",
         );
         let mut statement = self.conn.prepare(query)?;
-        statement.bind((":mapping_uid", mapping_uid.0))?;
+        statement.bind((":mapping_uid", mapping_uid))?;
         statement.bind((":property", property.name()))?;
         statement.next()?;
         Ok(())
@@ -579,7 +589,7 @@ impl StatusDatabase {
             Side::B => "SELECT sync_token_b FROM collections WHERE uid = ?",
         };
         let mut statement = self.conn.prepare(query)?;
-        statement.bind((1, mapping_uid.0))?;
+        statement.bind((1, mapping_uid))?;
 
         if let State::Row = statement.next()? {
             Ok(statement.read::<Option<String>, _>(0)?)
@@ -601,7 +611,7 @@ impl StatusDatabase {
         };
         let mut statement = self.conn.prepare(query)?;
         statement.bind((1, token))?;
-        statement.bind((2, mapping_uid.0))?;
+        statement.bind((2, mapping_uid))?;
         statement.next()?;
         Ok(())
     }
@@ -621,7 +631,7 @@ impl StatusDatabase {
         let query =
             format!("SELECT ident, hash, {href_col}, {etag_col} FROM items WHERE mapping_uid = ?");
         let mut statement = self.conn.prepare(query)?;
-        statement.bind((1, mapping_uid.0))?;
+        statement.bind((1, mapping_uid))?;
 
         let mut results = Vec::new();
         while let Ok(State::Row) = statement.next() {
