@@ -43,15 +43,14 @@ impl IncrementalPlan {
     pub async fn new(
         pair: StoragePair,
         status: Option<Arc<StatusDatabase>>,
-        events: impl IntoIterator<Item = Event>,
-        side: Side,
+        events: impl IntoIterator<Item = (Event, Side)>,
     ) -> Result<IncrementalPlan, PlanError> {
         let mappings = create_mappings_for_pair(&pair).await?;
         let mut affected = Vec::new();
         let mut properties: Vec<(Arc<ResolvedMapping>, Property)> = Vec::new();
         let mut has_storage_event = false;
 
-        for event in events {
+        for (event, side) in events {
             match event {
                 Event::Storage => {
                     has_storage_event = true;

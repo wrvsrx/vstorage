@@ -87,7 +87,7 @@ async fn setup_synced_pair() -> (
 async fn empty_events_yields_no_operations() {
     let (_storage_a, _storage_b, status, pair, _tmp_a, _tmp_b) = setup_synced_pair().await;
 
-    let mut plan = IncrementalPlan::new(pair, Some(status), Vec::new(), Side::A)
+    let mut plan = IncrementalPlan::new(pair, Some(status), Vec::new())
         .await
         .unwrap();
     assert!(plan.next().await.is_none());
@@ -107,8 +107,8 @@ async fn storage_event_updates_item() {
         .await
         .unwrap();
 
-    let events = vec![Event::Storage];
-    let plan = IncrementalPlan::new(pair, Some(status), events, Side::A)
+    let events = vec![(Event::Storage, Side::A)];
+    let plan = IncrementalPlan::new(pair, Some(status), events)
         .await
         .unwrap();
     let ops: Vec<Operation> = plan.try_collect().await.unwrap();
@@ -133,8 +133,8 @@ async fn item_change_yields_write_op() {
         .await
         .unwrap();
 
-    let events = vec![Event::Collection("cal".into(), EventKind::Change)];
-    let plan = IncrementalPlan::new(pair, Some(status), events, Side::A)
+    let events = vec![(Event::Collection("cal".into(), EventKind::Change), Side::A)];
+    let plan = IncrementalPlan::new(pair, Some(status), events)
         .await
         .unwrap();
     let ops: Vec<Operation> = plan.try_collect().await.unwrap();
@@ -156,12 +156,11 @@ async fn item_delete_yields_delete_op() {
         .await
         .unwrap();
 
-    let events = vec![Event::Item(
-        "cal".into(),
-        items[0].href.clone(),
-        EventKind::Delete,
+    let events = vec![(
+        Event::Item("cal".into(), items[0].href.clone(), EventKind::Delete),
+        Side::A,
     )];
-    let plan = IncrementalPlan::new(pair, Some(status), events, Side::A)
+    let plan = IncrementalPlan::new(pair, Some(status), events)
         .await
         .unwrap();
     let ops: Vec<Operation> = plan.try_collect().await.unwrap();
@@ -177,8 +176,8 @@ async fn item_delete_yields_delete_op() {
 async fn unchanged_collection_yields_no_ops() {
     let (_storage_a, _storage_b, status, pair, _tmp_a, _tmp_b) = setup_synced_pair().await;
 
-    let events = vec![Event::Collection("cal".into(), EventKind::Change)];
-    let mut plan = IncrementalPlan::new(pair, Some(status), events, Side::A)
+    let events = vec![(Event::Collection("cal".into(), EventKind::Change), Side::A)];
+    let mut plan = IncrementalPlan::new(pair, Some(status), events)
         .await
         .unwrap();
     assert!(plan.next().await.is_none());
@@ -201,12 +200,11 @@ async fn property_event_yields_property_op() {
         .await
         .unwrap();
 
-    let events = vec![Event::Property(
-        "cal".into(),
-        Property::DisplayName,
-        EventKind::Change,
+    let events = vec![(
+        Event::Property("cal".into(), Property::DisplayName, EventKind::Change),
+        Side::A,
     )];
-    let plan = IncrementalPlan::new(pair, Some(status), events, Side::A)
+    let plan = IncrementalPlan::new(pair, Some(status), events)
         .await
         .unwrap();
     let ops: Vec<Operation> = plan.try_collect().await.unwrap();
@@ -231,8 +229,8 @@ async fn collection_event_alone_syncs_property_changes() {
         .await
         .unwrap();
 
-    let events = vec![Event::Collection("cal".into(), EventKind::Change)];
-    let plan = IncrementalPlan::new(pair, Some(status), events, Side::A)
+    let events = vec![(Event::Collection("cal".into(), EventKind::Change), Side::A)];
+    let plan = IncrementalPlan::new(pair, Some(status), events)
         .await
         .unwrap();
     let ops: Vec<Operation> = plan.try_collect().await.unwrap();
@@ -263,10 +261,16 @@ async fn duplicate_property_events_emit_one_operation() {
         .unwrap();
 
     let events = vec![
-        Event::Property("cal".into(), Property::DisplayName, EventKind::Change),
-        Event::Property("cal".into(), Property::DisplayName, EventKind::Change),
+        (
+            Event::Property("cal".into(), Property::DisplayName, EventKind::Change),
+            Side::A,
+        ),
+        (
+            Event::Property("cal".into(), Property::DisplayName, EventKind::Change),
+            Side::A,
+        ),
     ];
-    let plan = IncrementalPlan::new(pair, Some(status), events, Side::A)
+    let plan = IncrementalPlan::new(pair, Some(status), events)
         .await
         .unwrap();
     let ops: Vec<Operation> = plan.try_collect().await.unwrap();
