@@ -58,7 +58,6 @@ impl std::fmt::Display for ResolvedMapping {
 pub struct ResolvedCollection {
     pub(crate) id: Option<CollectionId>,
     pub(crate) href: Href,
-    pub(crate) exists: bool,
 }
 
 impl ResolvedCollection {

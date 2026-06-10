@@ -20,12 +20,23 @@ use crate::{
 };
 
 /// Result of fetching items for a collection.
-#[derive(Default)]
 pub(crate) struct ItemsForCollectionResult {
+    /// Whether the collection exists on this side.
+    pub exists: bool,
     /// Items found on this side.
     pub items: Vec<SideState>,
     /// New sync token if incremental sync is available.
     pub new_sync_token: Option<String>,
+}
+
+impl ItemsForCollectionResult {
+    fn new(exists: bool) -> ItemsForCollectionResult {
+        ItemsForCollectionResult {
+            exists,
+            items: Vec::new(),
+            new_sync_token: None,
+        }
+    }
 }
 
 /// Returns the state of all items for a collection as [`SideState`].
@@ -73,6 +84,9 @@ pub(crate) async fn items_for_collection(
         Err(err) if err.kind == ErrorKind::Unavailable => {
             debug!("Server does not support sync tokens, using list_items.");
         }
+        Err(err) if err.kind == ErrorKind::DoesNotExist => {
+            return Ok(ItemsForCollectionResult::new(false));
+        }
         Err(err) => return Err(err.into()),
     }
 
@@ -88,7 +102,7 @@ async fn items_via_list(
     side: Side,
     mapping_uid: Option<MappingUid>,
 ) -> Result<ItemsForCollectionResult, PlanError> {
-    let mut result = ItemsForCollectionResult::default();
+    let mut result = ItemsForCollectionResult::new(true);
 
     let prefetched = if let Some(status) = status {
         let mut to_prefetch = Vec::new();
@@ -96,7 +110,7 @@ async fn items_via_list(
         let listed_items = match storage.list_items(collection).await {
             Ok(i) => i,
             Err(err) if err.kind == ErrorKind::DoesNotExist => {
-                return Ok(result);
+                return Ok(ItemsForCollectionResult::new(false));
             }
             Err(err) => return Err(err.into()),
         };
@@ -125,7 +139,9 @@ async fn items_via_list(
     } else {
         match storage.get_all_items(collection).await {
             Ok(i) => i,
-            Err(err) if err.kind == ErrorKind::DoesNotExist => Vec::new(),
+            Err(err) if err.kind == ErrorKind::DoesNotExist => {
+                return Ok(ItemsForCollectionResult::new(false));
+            }
             Err(err) => return Err(PlanError::from(err)),
         }
     };
@@ -144,10 +160,8 @@ async fn items_via_synctoken(
     side: Side,
     changes: CollectionChanges,
 ) -> Result<ItemsForCollectionResult, PlanError> {
-    let mut result = ItemsForCollectionResult {
-        items: Vec::new(),
-        new_sync_token: changes.new_state,
-    };
+    let mut result = ItemsForCollectionResult::new(true);
+    result.new_sync_token = changes.new_state;
 
     if !changes.changed.is_empty() {
         let fetched = storage.get_many_items(changes.changed.clone()).await?;

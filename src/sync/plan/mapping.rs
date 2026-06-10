@@ -9,7 +9,7 @@ use std::sync::Arc;
 use log::debug;
 
 use crate::{
-    ErrorKind, Href,
+    Href,
     base::Storage,
     disco::{DiscoveredCollection, Discovery},
     sync::{
@@ -22,7 +22,7 @@ use crate::{
 use super::PlanError;
 
 impl ResolvedMapping {
-    pub(crate) async fn from_declared_mapping(
+    pub(crate) fn from_declared_mapping(
         declared: &SyncedCollection,
         storage_a: &dyn Storage,
         storage_b: &dyn Storage,
@@ -32,13 +32,13 @@ impl ResolvedMapping {
         match declared {
             SyncedCollection::Direct { description } => Ok(ResolvedMapping {
                 alias: description.alias(),
-                a: ResolvedCollection::from_declaration(description, disco_a, storage_a).await?,
-                b: ResolvedCollection::from_declaration(description, disco_b, storage_b).await?,
+                a: ResolvedCollection::from_declaration(description, disco_a, storage_a)?,
+                b: ResolvedCollection::from_declaration(description, disco_b, storage_b)?,
             }),
             SyncedCollection::Mapped { a, b, alias } => Ok(ResolvedMapping {
                 alias: alias.clone(),
-                a: ResolvedCollection::from_declaration(a, disco_a, storage_a).await?,
-                b: ResolvedCollection::from_declaration(b, disco_b, storage_b).await?,
+                a: ResolvedCollection::from_declaration(a, disco_a, storage_a)?,
+                b: ResolvedCollection::from_declaration(b, disco_b, storage_b)?,
             }),
         }
     }
@@ -46,7 +46,7 @@ impl ResolvedMapping {
 
 impl ResolvedCollection {
     /// Resolve the collection based on a storage and its collections.
-    async fn from_declaration(
+    fn from_declaration(
         declared: &CollectionDescription,
         discovery: &Discovery,
         storage: &dyn Storage,
@@ -57,13 +57,11 @@ impl ResolvedCollection {
                     Ok(ResolvedCollection {
                         id: Some(id.clone()),
                         href: collection.href().to_string(),
-                        exists: true,
                     })
                 } else {
                     Ok(ResolvedCollection {
                         id: Some(id.clone()),
                         href: storage.href_for_collection_id(id)?,
-                        exists: false,
                     })
                 }
             }
@@ -73,27 +71,10 @@ impl ResolvedCollection {
                     .iter()
                     .find(|c| c.href() == *href)
                     .map(|c| c.id().clone());
-                let exists = id.is_some() || collection_exists(storage, href).await?;
                 Ok(ResolvedCollection {
                     href: href.clone(),
                     id,
-                    exists,
                 })
-            }
-        }
-    }
-}
-
-async fn collection_exists(storage: &dyn Storage, href: &str) -> Result<bool, crate::Error> {
-    // FIXME: Listing items is a bit heavyweight.
-    //        I need a separate method that just checks this (e.g.: HTTP HEAD).
-    match storage.list_items(href).await {
-        Ok(_) => Ok(true),
-        Err(e) => {
-            if e.kind == ErrorKind::DoesNotExist || e.kind == ErrorKind::AccessDenied {
-                Ok(false)
-            } else {
-                Err(e)
             }
         }
     }
@@ -110,12 +91,10 @@ fn resolve_mapping_counterpart(
         Some(c) => Ok(ResolvedCollection {
             href: c.href().to_string(),
             id: Some(id.clone()),
-            exists: true,
         }),
         None => Ok(ResolvedCollection {
             id: Some(id.clone()),
             href: target_storage.href_for_collection_id(id)?,
-            exists: false,
         }),
     }
 }
@@ -134,16 +113,13 @@ pub(crate) async fn create_mappings_for_pair(
     let disco_b = disco_b.map_err(PlanError::DiscoveryFailedA)?;
 
     for mapping in pair.mappings.iter() {
-        mappings.push(Arc::new(
-            ResolvedMapping::from_declared_mapping(
-                mapping,
-                pair.storage_a.as_ref(),
-                pair.storage_b.as_ref(),
-                &disco_a,
-                &disco_b,
-            )
-            .await?,
-        ));
+        mappings.push(Arc::new(ResolvedMapping::from_declared_mapping(
+            mapping,
+            pair.storage_a.as_ref(),
+            pair.storage_b.as_ref(),
+            &disco_a,
+            &disco_b,
+        )?));
     }
 
     if pair.all_from_a {
@@ -155,7 +131,6 @@ pub(crate) async fn create_mappings_for_pair(
                 a: ResolvedCollection {
                     href: collection.href().to_string(),
                     id: Some(collection.id().clone()),
-                    exists: true,
                 },
                 b: resolve_mapping_counterpart(collection, &disco_b, pair.storage_b().as_ref())?,
             }));
@@ -171,7 +146,6 @@ pub(crate) async fn create_mappings_for_pair(
                 b: ResolvedCollection {
                     href: collection.href().to_string(),
                     id: Some(collection.id().clone()),
-                    exists: true,
                 },
             });
             // A mapping might already be present if we used `from_a`.

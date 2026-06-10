@@ -122,8 +122,8 @@ pub(super) async fn generate_collection_operations(
         deletion_barrier,
         mapping_uid_source,
     } = determine_collection_operation(
-        mapping.a.exists,
-        mapping.b.exists,
+        result_a.exists,
+        result_b.exists,
         mapping_uid,
         pair.on_delete,
         mapping.clone(),
