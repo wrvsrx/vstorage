@@ -69,8 +69,8 @@ impl IncrementalPlan {
         }
 
         if has_storage_event {
-            let plan = Plan::new(pair, status).await?;
-            return Ok(IncrementalPlan(plan.0));
+            let rx = Plan::receiver(pair, status, mappings)?;
+            return Ok(IncrementalPlan(rx));
         }
 
         let (tx, rx) = mpsc::channel(4);

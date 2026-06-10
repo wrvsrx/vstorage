@@ -84,7 +84,7 @@ pub enum PlanError {
 ///
 /// It is safe to run operations concurrently; operations contain handles to ensure dependant
 /// operations wait for others before running.
-pub struct Plan(pub(self) mpsc::Receiver<Result<Operation, PlanError>>);
+pub struct Plan(mpsc::Receiver<Result<Operation, PlanError>>);
 
 impl Plan {
     /// Create a new plan for a given storage pair.
@@ -97,7 +97,15 @@ impl Plan {
         status: Option<Arc<StatusDatabase>>,
     ) -> Result<Plan, PlanError> {
         let mappings = create_mappings_for_pair(&pair).await?;
+        let rx = Plan::receiver(pair, status, mappings)?;
+        Ok(Plan(rx))
+    }
 
+    pub(self) fn receiver(
+        pair: StoragePair,
+        status: Option<Arc<StatusDatabase>>,
+        mappings: Vec<Arc<ResolvedMapping>>,
+    ) -> Result<mpsc::Receiver<Result<Operation, PlanError>>, PlanError> {
         let mut stale_mappings = None;
         if let Some(ref status) = status {
             let mut active_uids = Vec::new();
@@ -125,7 +133,7 @@ impl Plan {
             stale_mappings,
         ));
 
-        Ok(Plan(rx))
+        Ok(rx)
     }
 }
 
