@@ -249,6 +249,7 @@ impl Executor {
     async fn execute_item_op(&self, mut op: ItemOp) -> Result<Result<(), SyncError>, StatusError> {
         debug!("Executing item operation for UID: {:?}", op.uid());
 
+        // Dropped at the end of this function, signalling completion even on error.
         let _on_complete = match &mut op {
             ItemOp::StatusOnly(data) => data.on_complete.take(),
             ItemOp::Write(data) => data.on_complete.take(),
@@ -256,8 +257,6 @@ impl Executor {
             ItemOp::Conflict { on_complete, .. } => on_complete.take(),
         };
 
-        // Note: _on_complete will be automatically dropped at the end of this function,
-        // signalling completion even on error.
         match op {
             ItemOp::StatusOnly(data) => self.execute_status_action(data).await,
             ItemOp::Write(data) => self.execute_write(data).await,
