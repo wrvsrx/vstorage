@@ -14,7 +14,7 @@ use crate::{
     disco::DiscoveredCollection,
     sync::{
         Side,
-        operation::{DeleteItem, StatusAction, StatusOnly, StatusWrite, StorageWrite, WriteItem},
+        operation::{DeleteItem, StatusAction, StatusWrite, StorageWrite, WriteItem},
         ordering::CompletionDroppedError,
     },
 };
@@ -258,7 +258,19 @@ impl Executor {
         };
 
         match op {
-            ItemOp::StatusOnly(data) => self.execute_status_action(data).await,
+            ItemOp::StatusOnly(data) => {
+                let mapping_uid = match data.mapping_uid.clone().resolve().await {
+                    Ok(uid) => uid,
+                    Err(err) => {
+                        return Ok(Err(SyncError::new(
+                            Operation::Item(ItemOp::StatusOnly(data)),
+                            err.into(),
+                        )));
+                    }
+                };
+                self.execute_item_status_action(data.action, mapping_uid)
+                    .map(Ok)
+            }
             ItemOp::Write(data) => self.execute_write(data).await,
             ItemOp::Delete(data) => self.execute_delete(data).await,
             ItemOp::Conflict {
@@ -350,38 +362,29 @@ impl Executor {
 
     /// Execute a status-only action (no storage operations).
     ///
+    /// This should only be used after manually updating an item in both storages, typically, after
+    /// a manual conflict resolution.
+    ///
     /// # Errors
     ///
-    /// - Returns `Err(_)` for a fatal error interacting with the status database.
-    /// - Returns `Ok(Err(_))` for a non-fatal error.
-    async fn execute_status_action(
+    /// Returns `Err(_)` for a fatal error interacting with the status database.
+    pub fn execute_item_status_action(
         &self,
-        data: StatusOnly,
-    ) -> Result<Result<(), SyncError>, StatusError> {
-        let mapping_uid = match data.mapping_uid.clone().resolve().await {
-            Ok(uid) => uid,
-            Err(err) => {
-                return Ok(Err(SyncError::new(
-                    Operation::Item(ItemOp::StatusOnly(data)),
-                    err.into(),
-                )));
-            }
-        };
-
-        match data.action {
+        action: StatusAction,
+        mapping_uid: MappingUid,
+    ) -> Result<(), StatusError> {
+        match action {
             StatusAction::Insert {
                 uid,
                 hash,
                 versions,
             } => self
                 .status
-                .insert_item(mapping_uid, &uid, &hash, &versions.a, &versions.b)
-                .map(Ok),
+                .insert_item(mapping_uid, &uid, &hash, &versions.a, &versions.b),
             StatusAction::Update { hash, old, new } => self
                 .status
-                .update_item(&hash, &old.a, &old.b, &new.a, &new.b)
-                .map(Ok),
-            StatusAction::Clear { uid } => self.status.delete_item(mapping_uid, &uid).map(Ok),
+                .update_item(&hash, &old.a, &old.b, &new.a, &new.b),
+            StatusAction::Clear { uid } => self.status.delete_item(mapping_uid, &uid),
         }
     }
 
