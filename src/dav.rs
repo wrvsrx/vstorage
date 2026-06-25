@@ -7,7 +7,7 @@
 use http::{StatusCode, Uri};
 use libdav::{
     HttpClient, PropertyName, ServiceForUrlError,
-    dav::{ListedResource, WebDavClient, WebDavError},
+    dav::{GetProperties, ListedResource, WebDavClient, WebDavError},
     names,
     sd::{BootstrapError, DiscoverableService},
 };
@@ -15,7 +15,7 @@ use log::warn;
 
 use crate::{
     CollectionId, CollectionIdError, Error, ErrorKind, ItemKind, Result,
-    base::{CreateItemOptions, Item, ItemVersion},
+    base::{CreateItemOptions, FetchedProperty, Item, ItemVersion},
     property::Property,
 };
 
@@ -245,6 +245,33 @@ pub(crate) async fn discover_context<C: HttpClient>(
         .await
         .map_err(|e| ErrorKind::Io.error(e))?
         .ok_or_else(|| ErrorKind::Unavailable.error("no usable URL found for service"))
+}
+
+pub(crate) async fn list_properties<C: HttpClient>(
+    client: &WebDavClient<C>,
+    collection_href: &str,
+    item_kind: ItemKind,
+) -> Result<Vec<FetchedProperty>> {
+    let properties = Property::known_properties(item_kind);
+    let prop_names = properties
+        .iter()
+        .map(|p| dav_propname(*p, item_kind))
+        .collect::<Result<Vec<_>>>()?;
+    let result = client
+        .request(GetProperties::new(collection_href, &prop_names))
+        .await?
+        .values
+        .into_iter()
+        .zip(properties)
+        .filter_map(|((_, v), p): ((_, _), &Property)| {
+            v.map(|value| FetchedProperty {
+                property: *p,
+                value,
+            })
+        })
+        .collect::<Vec<_>>();
+
+    Ok(result)
 }
 
 #[cfg(test)]

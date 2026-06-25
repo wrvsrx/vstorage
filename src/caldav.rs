@@ -26,7 +26,7 @@ use crate::{
     },
     dav::{
         self, DiscoveryMode, collection_href_for_item, collection_id_for_href, discover_context,
-        name_for_creation, parse_list_items, path_for_collection_in_home_set,
+        list_properties, name_for_creation, parse_list_items, path_for_collection_in_home_set,
     },
     disco::{DiscoveredCollection, Discovery},
     property::Property,
@@ -412,26 +412,6 @@ impl<C: HttpClient> Storage for CalDavStorage<C> {
     }
 
     async fn list_properties(&self, collection_href: &str) -> Result<Vec<FetchedProperty>> {
-        let properties = Property::known_properties(self.item_kind());
-        let prop_names = properties
-            .iter()
-            .map(|p| dav::dav_propname(*p, self.item_kind()))
-            .collect::<Result<Vec<_>>>()?;
-        let result = self
-            .client
-            .request(GetProperties::new(collection_href, &prop_names))
-            .await?
-            .values
-            .into_iter()
-            .zip(properties)
-            .filter_map(|((_, v), p): ((_, _), &Property)| {
-                v.map(|value| FetchedProperty {
-                    property: *p,
-                    value,
-                })
-            })
-            .collect::<Vec<_>>();
-
-        Ok(result)
+        list_properties(&self.client, collection_href, self.item_kind()).await
     }
 }
