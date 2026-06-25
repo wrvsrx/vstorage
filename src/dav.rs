@@ -6,10 +6,10 @@
 
 use http::{StatusCode, Uri};
 use libdav::{
-    PropertyName,
-    dav::{ListedResource, WebDavError},
+    HttpClient, PropertyName, ServiceForUrlError,
+    dav::{ListedResource, WebDavClient, WebDavError},
     names,
-    sd::BootstrapError,
+    sd::{BootstrapError, DiscoverableService},
 };
 use log::warn;
 
@@ -226,6 +226,25 @@ pub(crate) fn name_for_creation(collection: &str, item: &Item, opts: CreateItemO
         return join_hrefs(collection, &name);
     }
     join_hrefs(collection, &item.hash().to_string())
+}
+
+pub(crate) async fn discover_context<C: HttpClient>(
+    client: &WebDavClient<C>,
+    service_for_url: fn(&Uri) -> Result<DiscoverableService, ServiceForUrlError>,
+) -> Result<Uri> {
+    let base_url = client.base_url();
+    let service = service_for_url(base_url).map_err(|e| ErrorKind::InvalidInput.error(e))?;
+    let host = base_url
+        .host()
+        .ok_or_else(|| ErrorKind::InvalidInput.error("url must have a host"))?
+        .to_string();
+    let port = base_url.port_u16().unwrap_or(service.default_port());
+
+    client
+        .find_context_path(service, &host, port)
+        .await
+        .map_err(|e| ErrorKind::Io.error(e))?
+        .ok_or_else(|| ErrorKind::Unavailable.error("no usable URL found for service"))
 }
 
 #[cfg(test)]

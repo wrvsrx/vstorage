@@ -26,8 +26,7 @@ use crate::{
         Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Storage,
     },
     dav::{
-        self, DiscoveryMode, collection_href_for_item, collection_id_for_href, name_for_creation,
-        parse_list_items, path_for_collection_in_home_set,
+        self, DiscoveryMode, collection_href_for_item, collection_id_for_href, discover_context, name_for_creation, parse_list_items, path_for_collection_in_home_set
     },
     disco::{DiscoveredCollection, Discovery},
     property::Property,
@@ -72,23 +71,7 @@ impl<C: HttpClient> CardDavStorageBuilder<C> {
                 .await
                 .map_err(|e| ErrorKind::Io.error(e))?,
             DiscoveryMode::Context => {
-                let base_url = self.client.base_url();
-                let service =
-                    service_for_url(base_url).map_err(|e| ErrorKind::InvalidInput.error(e))?;
-                let host = base_url
-                    .host()
-                    .ok_or_else(|| ErrorKind::InvalidInput.error("url must have a host"))?
-                    .to_string();
-                let port = base_url.port_u16().unwrap_or(service.default_port());
-
-                self.client.base_url = self
-                    .client
-                    .find_context_path(service, &host, port)
-                    .await
-                    .map_err(|e| ErrorKind::Io.error(e))?
-                    .ok_or_else(|| {
-                        ErrorKind::Unavailable.error("no usable URL found for service")
-                    })?;
+                self.client.base_url = discover_context(&self.client, service_for_url).await?;
                 CardDavClient::new(self.client)
             }
             DiscoveryMode::Principal | DiscoveryMode::HomeSet | DiscoveryMode::Collections => {
