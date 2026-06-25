@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.9.1
+
+- Allow configuring service discovery via
+  `CalDavStorageBuilder::with_discovery` and
+  `CardDavStorageBuilder::with_discovery`.
+
 ## v0.9.0
 
 - `Storage::monitor` no longer takes an `interval`; the ticker-based fallback

@@ -10,7 +10,9 @@ use async_trait::async_trait;
 use http::{StatusCode, Uri};
 use libdav::{
     CalDavClient, HttpClient,
-    caldav::{CreateCalendar, FindCalendarHomeSet, FindCalendars, GetCalendarResources},
+    caldav::{
+        CreateCalendar, FindCalendarHomeSet, FindCalendars, GetCalendarResources, service_for_url,
+    },
     dav::{
         CheckSupport, Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty,
         mime_types,
@@ -23,7 +25,7 @@ use crate::{
         Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Storage,
     },
     dav::{
-        self, collection_href_for_item, collection_id_for_href, name_for_creation,
+        self, DiscoveryMode, collection_href_for_item, collection_id_for_href, name_for_creation,
         parse_list_items, path_for_collection_in_home_set,
     },
     disco::{DiscoveredCollection, Discovery},
@@ -36,6 +38,7 @@ pub use crate::dav::CollectionIdSegment;
 pub struct CalDavStorageBuilder<C: HttpClient> {
     client: CalDavClient<C>,
     collection_id_segment: CollectionIdSegment,
+    discovery_mode: DiscoveryMode,
 }
 
 impl<C: HttpClient> CalDavStorageBuilder<C> {
@@ -48,6 +51,13 @@ impl<C: HttpClient> CalDavStorageBuilder<C> {
         self
     }
 
+    /// Set the discovery mode.
+    #[must_use]
+    pub fn with_discovery(mut self, mode: DiscoveryMode) -> Self {
+        self.discovery_mode = mode;
+        self
+    }
+
     /// Build the storage instance.
     ///
     /// Performs discovery operations to find the principal and calendar home set.
@@ -56,21 +66,64 @@ impl<C: HttpClient> CalDavStorageBuilder<C> {
     ///
     /// If there are errors discovering the CalDAV server.
     pub async fn build(self) -> Result<CalDavStorage<C>> {
-        let principal = self
-            .client
-            .find_current_user_principal()
-            .await
-            .map_err(|e| ErrorKind::Io.error(e))?
-            .ok_or_else(|| ErrorKind::Unavailable.error("no user principal found"))?;
-        let calendar_home_set = self
-            .client
-            .request(FindCalendarHomeSet::new(principal.path()))
-            .await
-            .map_err(|e| ErrorKind::Io.error(e))?
-            .home_sets;
+        let client = match self.discovery_mode {
+            DiscoveryMode::Full => {
+                CalDavClient::bootstrap_via_service_discovery(self.client.webdav_client)
+                    .await
+                    .map_err(|e| ErrorKind::Io.error(e))?
+            }
+            DiscoveryMode::Context => {
+                let base_url = self.client.base_url();
+                let service =
+                    service_for_url(base_url).map_err(|e| ErrorKind::InvalidInput.error(e))?;
+                let host = base_url
+                    .host()
+                    .ok_or_else(|| ErrorKind::InvalidInput.error("url must have a host"))?
+                    .to_string();
+                let port = base_url.port_u16().unwrap_or(service.default_port());
+
+                let mut webdav = self.client.webdav_client;
+                webdav.base_url = webdav
+                    .find_context_path(service, &host, port)
+                    .await
+                    .map_err(|e| ErrorKind::Io.error(e))?
+                    .ok_or_else(|| {
+                        ErrorKind::Unavailable.error("no usable URL found for service")
+                    })?;
+                CalDavClient::new(webdav)
+            }
+            DiscoveryMode::Principal | DiscoveryMode::HomeSet | DiscoveryMode::Collections => {
+                self.client
+            }
+        };
+
+        let principal_path = match self.discovery_mode {
+            DiscoveryMode::Full | DiscoveryMode::Context | DiscoveryMode::Principal => Some(
+                client
+                    .find_current_user_principal()
+                    .await
+                    .map_err(|e| ErrorKind::Io.error(e))?
+                    .ok_or_else(|| ErrorKind::Unavailable.error("no user principal found"))?
+                    .path()
+                    .to_string(),
+            ),
+            DiscoveryMode::HomeSet => Some(client.base_url().path().to_string()),
+            DiscoveryMode::Collections => None,
+        };
+
+        let calendar_home_set = match principal_path {
+            Some(principal_path) => {
+                client
+                    .request(FindCalendarHomeSet::new(&principal_path))
+                    .await
+                    .map_err(|e| ErrorKind::Io.error(e))?
+                    .home_sets
+            }
+            None => vec![client.base_url().clone()],
+        };
 
         Ok(CalDavStorage {
-            client: self.client,
+            client,
             calendar_home_set,
             calendar_id_segment: self.collection_id_segment,
         })
@@ -84,6 +137,7 @@ impl<C: HttpClient> CalDavStorage<C> {
         CalDavStorageBuilder {
             client,
             collection_id_segment: CollectionIdSegment::default(),
+            discovery_mode: DiscoveryMode::default(),
         }
     }
 }

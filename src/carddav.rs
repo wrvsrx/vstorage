@@ -12,6 +12,7 @@ use libdav::{
     CardDavClient, HttpClient,
     carddav::{
         CreateAddressBook, FindAddressBookHomeSet, FindAddressBooks, GetAddressBookResources,
+        service_for_url,
     },
     dav::{
         CheckSupport, Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty,
@@ -25,7 +26,7 @@ use crate::{
         Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Storage,
     },
     dav::{
-        self, collection_href_for_item, collection_id_for_href, name_for_creation,
+        self, DiscoveryMode, collection_href_for_item, collection_id_for_href, name_for_creation,
         parse_list_items, path_for_collection_in_home_set,
     },
     disco::{DiscoveredCollection, Discovery},
@@ -38,6 +39,7 @@ pub use crate::dav::CollectionIdSegment;
 pub struct CardDavStorageBuilder<C: HttpClient> {
     client: CardDavClient<C>,
     collection_id_segment: CollectionIdSegment,
+    discovery_mode: DiscoveryMode,
 }
 
 impl<C: HttpClient> CardDavStorageBuilder<C> {
@@ -50,6 +52,13 @@ impl<C: HttpClient> CardDavStorageBuilder<C> {
         self
     }
 
+    /// Set the discovery mode.
+    #[must_use]
+    pub fn with_discovery(mut self, mode: DiscoveryMode) -> Self {
+        self.discovery_mode = mode;
+        self
+    }
+
     /// Build the storage instance.
     ///
     /// Performs discovery operations to find the principal and address book home set.
@@ -58,21 +67,64 @@ impl<C: HttpClient> CardDavStorageBuilder<C> {
     ///
     /// If there are errors discovering the CardDAV server.
     pub async fn build(self) -> Result<CardDavStorage<C>> {
-        let principal = self
-            .client
-            .find_current_user_principal()
-            .await
-            .map_err(|e| ErrorKind::Io.error(e))?
-            .ok_or_else(|| ErrorKind::Unavailable.error("no user principal found"))?;
-        let address_book_home_set = self
-            .client
-            .request(FindAddressBookHomeSet::new(principal.path()))
-            .await
-            .map_err(|e| ErrorKind::Io.error(e))?
-            .home_sets;
+        let client = match self.discovery_mode {
+            DiscoveryMode::Full => {
+                CardDavClient::bootstrap_via_service_discovery(self.client.webdav_client)
+                    .await
+                    .map_err(|e| ErrorKind::Io.error(e))?
+            }
+            DiscoveryMode::Context => {
+                let base_url = self.client.base_url();
+                let service =
+                    service_for_url(base_url).map_err(|e| ErrorKind::InvalidInput.error(e))?;
+                let host = base_url
+                    .host()
+                    .ok_or_else(|| ErrorKind::InvalidInput.error("url must have a host"))?
+                    .to_string();
+                let port = base_url.port_u16().unwrap_or(service.default_port());
+
+                let mut webdav = self.client.webdav_client;
+                webdav.base_url = webdav
+                    .find_context_path(service, &host, port)
+                    .await
+                    .map_err(|e| ErrorKind::Io.error(e))?
+                    .ok_or_else(|| {
+                        ErrorKind::Unavailable.error("no usable URL found for service")
+                    })?;
+                CardDavClient::new(webdav)
+            }
+            DiscoveryMode::Principal | DiscoveryMode::HomeSet | DiscoveryMode::Collections => {
+                self.client
+            }
+        };
+
+        let principal_path = match self.discovery_mode {
+            DiscoveryMode::Full | DiscoveryMode::Context | DiscoveryMode::Principal => Some(
+                client
+                    .find_current_user_principal()
+                    .await
+                    .map_err(|e| ErrorKind::Io.error(e))?
+                    .ok_or_else(|| ErrorKind::Unavailable.error("no user principal found"))?
+                    .path()
+                    .to_string(),
+            ),
+            DiscoveryMode::HomeSet => Some(client.base_url().path().to_string()),
+            DiscoveryMode::Collections => None,
+        };
+
+        let address_book_home_set = match principal_path {
+            Some(principal_path) => {
+                client
+                    .request(FindAddressBookHomeSet::new(&principal_path))
+                    .await
+                    .map_err(|e| ErrorKind::Io.error(e))?
+                    .home_sets
+            }
+            None => vec![client.base_url().clone()],
+        };
 
         Ok(CardDavStorage {
-            client: self.client,
+            client,
             address_book_home_set,
             address_book_id_segment: self.collection_id_segment,
         })
@@ -86,6 +138,7 @@ impl<C: HttpClient> CardDavStorage<C> {
         CardDavStorageBuilder {
             client,
             collection_id_segment: CollectionIdSegment::default(),
+            discovery_mode: DiscoveryMode::default(),
         }
     }
 }

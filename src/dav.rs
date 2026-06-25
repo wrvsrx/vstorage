@@ -40,6 +40,25 @@ pub(crate) fn dav_propname(
     }
 }
 
+/// Declares which discovery operations are to be performed for a DAV storage.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum DiscoveryMode {
+    /// Perform full RFC 6764 discovery (DNS + well-known), then principal, home-set and collection
+    /// discovery.
+    #[default]
+    Full,
+    /// URL points to server. Discover context path via the well-known URI, then discover principal,
+    /// home-set and collections.
+    Context,
+    /// URL is context path. Discover principal, home-set and collections.
+    Principal,
+    /// URL is principal URL. Discover home-set and collections.
+    HomeSet,
+    /// URL is already a container (home-set or any custom location). Discover collections directly
+    /// inside it.
+    Collections,
+}
+
 /// Which segment of a collection's URL should be used for collection ids.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum CollectionIdSegment {

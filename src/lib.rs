@@ -129,6 +129,7 @@ pub mod vdir;
 pub mod watch;
 pub mod webcal;
 
+pub use crate::dav::DiscoveryMode;
 pub use error::{Error, ErrorKind, Result};
 
 /// Identifier for a specific version of a resource.
