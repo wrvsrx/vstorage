@@ -16,7 +16,7 @@ use libdav::{
     },
     dav::{
         CheckSupport, Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty,
-        WebDavError, mime_types,
+        WebDavClient, WebDavError, mime_types,
     },
 };
 
@@ -37,7 +37,7 @@ pub use crate::dav::CollectionIdSegment;
 
 /// Builder for [`CardDavStorage`].
 pub struct CardDavStorageBuilder<C: HttpClient> {
-    client: CardDavClient<C>,
+    client: WebDavClient<C>,
     collection_id_segment: CollectionIdSegment,
     discovery_mode: DiscoveryMode,
 }
@@ -66,13 +66,11 @@ impl<C: HttpClient> CardDavStorageBuilder<C> {
     /// # Errors
     ///
     /// If there are errors discovering the CardDAV server.
-    pub async fn build(self) -> Result<CardDavStorage<C>> {
+    pub async fn build(mut self) -> Result<CardDavStorage<C>> {
         let client = match self.discovery_mode {
-            DiscoveryMode::Full => {
-                CardDavClient::bootstrap_via_service_discovery(self.client.webdav_client)
-                    .await
-                    .map_err(|e| ErrorKind::Io.error(e))?
-            }
+            DiscoveryMode::Full => CardDavClient::bootstrap_via_service_discovery(self.client)
+                .await
+                .map_err(|e| ErrorKind::Io.error(e))?,
             DiscoveryMode::Context => {
                 let base_url = self.client.base_url();
                 let service =
@@ -83,18 +81,18 @@ impl<C: HttpClient> CardDavStorageBuilder<C> {
                     .to_string();
                 let port = base_url.port_u16().unwrap_or(service.default_port());
 
-                let mut webdav = self.client.webdav_client;
-                webdav.base_url = webdav
+                self.client.base_url = self
+                    .client
                     .find_context_path(service, &host, port)
                     .await
                     .map_err(|e| ErrorKind::Io.error(e))?
                     .ok_or_else(|| {
                         ErrorKind::Unavailable.error("no usable URL found for service")
                     })?;
-                CardDavClient::new(webdav)
+                CardDavClient::new(self.client)
             }
             DiscoveryMode::Principal | DiscoveryMode::HomeSet | DiscoveryMode::Collections => {
-                self.client
+                CardDavClient::new(self.client)
             }
         };
 
@@ -134,9 +132,9 @@ impl<C: HttpClient> CardDavStorageBuilder<C> {
 impl<C: HttpClient> CardDavStorage<C> {
     /// Create a new builder for this storage type.
     #[must_use]
-    pub fn builder(client: CardDavClient<C>) -> CardDavStorageBuilder<C> {
+    pub fn builder(webdav: WebDavClient<C>) -> CardDavStorageBuilder<C> {
         CardDavStorageBuilder {
-            client,
+            client: webdav,
             collection_id_segment: CollectionIdSegment::default(),
             discovery_mode: DiscoveryMode::default(),
         }

@@ -1,10 +1,13 @@
 # Changelog
 
-## v0.9.1
+## v0.10.0
 
 - Allow configuring service discovery via
   `CalDavStorageBuilder::with_discovery` and
   `CardDavStorageBuilder::with_discovery`.
+- `CalDavStorage::builder` and `CardDavStorage::builder` now take a
+  `WebCalClient` as input reducing ambiguity with regards to who controls
+  discovery.
 
 ## v0.9.0
 

@@ -10,7 +10,6 @@ mod jmap_tests {
     use calcard::icalendar::{ICalendar, ICalendarProperty, ICalendarValue};
     use hyper_util::client::legacy::Client;
     use hyper_util::rt::TokioExecutor;
-    use libdav::CalDavClient;
     use libdav::dav::WebDavClient;
     use libjmap::calendar::Calendar;
     use rand::{RngExt as _, distr::Alphanumeric, rng};
@@ -134,9 +133,8 @@ mod jmap_tests {
         let http_client = Client::builder(TokioExecutor::new()).build(connector);
         let auth_client = AddAuthorization::basic(http_client, TEST_USERNAME, TEST_PASSWORD);
         let webdav_client = WebDavClient::new(CARDDAV_URL.parse().unwrap(), auth_client);
-        let carddav_client = CalDavClient::new(webdav_client);
 
-        let storage = CalDavStorage::builder(carddav_client)
+        let storage = CalDavStorage::builder(webdav_client)
             .with_collection_id_segment(CollectionIdSegment::default())
             .build()
             .await

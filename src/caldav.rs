@@ -15,7 +15,7 @@ use libdav::{
     },
     dav::{
         CheckSupport, Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty,
-        mime_types,
+        WebDavClient, mime_types,
     },
 };
 
@@ -36,7 +36,7 @@ pub use crate::dav::CollectionIdSegment;
 
 /// Builder for [`CalDavStorage`].
 pub struct CalDavStorageBuilder<C: HttpClient> {
-    client: CalDavClient<C>,
+    client: WebDavClient<C>,
     collection_id_segment: CollectionIdSegment,
     discovery_mode: DiscoveryMode,
 }
@@ -65,13 +65,11 @@ impl<C: HttpClient> CalDavStorageBuilder<C> {
     /// # Errors
     ///
     /// If there are errors discovering the CalDAV server.
-    pub async fn build(self) -> Result<CalDavStorage<C>> {
+    pub async fn build(mut self) -> Result<CalDavStorage<C>> {
         let client = match self.discovery_mode {
-            DiscoveryMode::Full => {
-                CalDavClient::bootstrap_via_service_discovery(self.client.webdav_client)
-                    .await
-                    .map_err(|e| ErrorKind::Io.error(e))?
-            }
+            DiscoveryMode::Full => CalDavClient::bootstrap_via_service_discovery(self.client)
+                .await
+                .map_err(|e| ErrorKind::Io.error(e))?,
             DiscoveryMode::Context => {
                 let base_url = self.client.base_url();
                 let service =
@@ -82,18 +80,18 @@ impl<C: HttpClient> CalDavStorageBuilder<C> {
                     .to_string();
                 let port = base_url.port_u16().unwrap_or(service.default_port());
 
-                let mut webdav = self.client.webdav_client;
-                webdav.base_url = webdav
+                self.client.base_url = self
+                    .client
                     .find_context_path(service, &host, port)
                     .await
                     .map_err(|e| ErrorKind::Io.error(e))?
                     .ok_or_else(|| {
                         ErrorKind::Unavailable.error("no usable URL found for service")
                     })?;
-                CalDavClient::new(webdav)
+                CalDavClient::new(self.client)
             }
             DiscoveryMode::Principal | DiscoveryMode::HomeSet | DiscoveryMode::Collections => {
-                self.client
+                CalDavClient::new(self.client)
             }
         };
 
@@ -133,9 +131,9 @@ impl<C: HttpClient> CalDavStorageBuilder<C> {
 impl<C: HttpClient> CalDavStorage<C> {
     /// Create a new builder for this storage type.
     #[must_use]
-    pub fn builder(client: CalDavClient<C>) -> CalDavStorageBuilder<C> {
+    pub fn builder(webdav: WebDavClient<C>) -> CalDavStorageBuilder<C> {
         CalDavStorageBuilder {
-            client,
+            client: webdav,
             collection_id_segment: CollectionIdSegment::default(),
             discovery_mode: DiscoveryMode::default(),
         }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::{client::legacy::Client as HyperClient, rt::TokioExecutor};
-use libdav::{CalDavClient, dav::WebDavClient};
+use libdav::dav::WebDavClient;
 use tower_http::auth::AddAuthorization;
 use vstorage::{
     ItemKind,
@@ -29,10 +29,7 @@ async fn create_caldav_from_env() -> Arc<dyn Storage> {
     let raw_client = HyperClient::builder(TokioExecutor::new()).build(connector);
     let auth_client = AddAuthorization::basic(raw_client, &username, &password);
     let webdav = WebDavClient::new(server.parse().unwrap(), auth_client);
-    let caldav = CalDavClient::bootstrap_via_service_discovery(webdav)
-        .await
-        .unwrap();
-    let storage = CalDavStorage::builder(caldav)
+    let storage = CalDavStorage::builder(webdav)
         .with_collection_id_segment(CollectionIdSegment::Last)
         .build()
         .await
