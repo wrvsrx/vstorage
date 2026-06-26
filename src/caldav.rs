@@ -14,8 +14,8 @@ use libdav::{
         CreateCalendar, FindCalendarHomeSet, FindCalendars, GetCalendarResources, service_for_url,
     },
     dav::{
-        CheckSupport, Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty,
-        WebDavClient, mime_types,
+        CheckSupport, Delete, GetProperty, ListResources, PutResource, SetProperty, WebDavClient,
+        mime_types,
     },
 };
 

@@ -15,8 +15,8 @@ use libdav::{
         service_for_url,
     },
     dav::{
-        CheckSupport, Delete, GetProperties, GetProperty, ListResources, PutResource, SetProperty,
-        WebDavClient, WebDavError, mime_types,
+        CheckSupport, Delete, GetProperty, ListResources, PutResource, SetProperty, WebDavClient,
+        WebDavError, mime_types,
     },
 };
 
@@ -26,7 +26,8 @@ use crate::{
         Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Storage,
     },
     dav::{
-        self, DiscoveryMode, collection_href_for_item, collection_id_for_href, discover_context, list_properties, name_for_creation, parse_list_items, path_for_collection_in_home_set
+        self, DiscoveryMode, collection_href_for_item, collection_id_for_href, discover_context,
+        list_properties, name_for_creation, parse_list_items, path_for_collection_in_home_set,
     },
     disco::{DiscoveredCollection, Discovery},
     property::Property,
