@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use http::{StatusCode, Uri};
 use libdav::{
     HttpClient, PropertyName, ServiceForUrlError,
-    dav::{GetProperties, GetProperty, ListedResource, SyncCollection, WebDavClient, WebDavError},
+    dav::{GetProperties, ListedResource, SyncCollection, WebDavClient, WebDavError},
     names,
     sd::{BootstrapError, DiscoverableService},
 };
@@ -237,24 +237,7 @@ pub(crate) async fn changed_since<C: HttpClient>(
             Err(error) => return Err(error.into()),
         };
 
-        let page_token = if !response.truncated
-            && let Some(previous) = requested_token.as_deref()
-            && response.changed.is_empty()
-            && response.deleted.is_empty()
-            && response.sync_token != previous
-        {
-            // Some Rustical versions return a zero token for an empty change set even though the
-            // collection's DAV:sync-token property still contains the current token. Verify this
-            // otherwise suspicious transition against the authoritative collection property.
-            client
-                .request(GetProperty::new(collection_href, &names::SYNC_TOKEN))
-                .await
-                .ok()
-                .and_then(|property| property.value)
-                .unwrap_or(response.sync_token.clone())
-        } else {
-            response.sync_token.clone()
-        };
+        let page_token = response.sync_token.clone();
 
         for resource in response.changed {
             deleted.remove(&resource.href);
