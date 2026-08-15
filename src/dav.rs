@@ -4,6 +4,8 @@
 
 //! Common bits and pieces shared between CalDAV and CardDAV
 
+use std::collections::{HashMap, HashSet};
+
 use http::{StatusCode, Uri};
 use libdav::{
     HttpClient, PropertyName, ServiceForUrlError,
@@ -200,62 +202,91 @@ pub(crate) async fn changed_since<C: HttpClient>(
     collection_href: &str,
     sync_token: Option<&str>,
 ) -> Result<CollectionChanges> {
-    let response = match client
-        .request(SyncCollection::new(collection_href, sync_token))
-        .await
-    {
-        Ok(response) => response,
-        Err(WebDavError::PreconditionFailed(precondition))
-            if *precondition.property_name() == names::VALID_SYNC_TOKEN =>
-        {
-            client
-                .request(SyncCollection::new(collection_href, None))
-                .await?
-        }
-        Err(WebDavError::BadStatusCode(StatusCode::NOT_FOUND)) => {
-            return Err(ErrorKind::DoesNotExist.into());
-        }
-        Err(WebDavError::BadStatusCode(StatusCode::FORBIDDEN | StatusCode::NOT_IMPLEMENTED)) => {
-            return Err(ErrorKind::Unavailable.into());
-        }
-        Err(error) => return Err(error.into()),
-    };
+    let mut requested_token = sync_token.map(str::to_string);
+    let mut changed = HashMap::new();
+    let mut deleted = HashSet::new();
 
-    let sync_token = if let Some(previous) = sync_token
-        && response.changed.is_empty()
-        && response.deleted.is_empty()
-        && response.sync_token != previous
-    {
-        // Some Rustical versions return a zero token for an empty change set even though the
-        // collection's DAV:sync-token property still contains the current token. Verify this
-        // otherwise suspicious transition against the authoritative collection property.
-        client
-            .request(GetProperty::new(collection_href, &names::SYNC_TOKEN))
+    let final_token = loop {
+        let response = match client
+            .request(SyncCollection::new(
+                collection_href,
+                requested_token.as_deref(),
+            ))
             .await
-            .ok()
-            .and_then(|property| property.value)
-            .unwrap_or(response.sync_token.clone())
-    } else {
-        response.sync_token.clone()
+        {
+            Ok(response) => response,
+            Err(WebDavError::PreconditionFailed(precondition))
+                if *precondition.property_name() == names::VALID_SYNC_TOKEN
+                    && requested_token.is_some() =>
+            {
+                // The token expired, including possibly between two truncated pages. Restart the
+                // report from an empty token so the result remains a coherent collection state.
+                requested_token = None;
+                changed.clear();
+                deleted.clear();
+                continue;
+            }
+            Err(WebDavError::BadStatusCode(StatusCode::NOT_FOUND)) => {
+                return Err(ErrorKind::DoesNotExist.into());
+            }
+            Err(WebDavError::BadStatusCode(
+                StatusCode::FORBIDDEN
+                | StatusCode::METHOD_NOT_ALLOWED
+                | StatusCode::NOT_IMPLEMENTED,
+            )) => return Err(ErrorKind::Unavailable.into()),
+            Err(error) => return Err(error.into()),
+        };
+
+        let page_token = if !response.truncated
+            && let Some(previous) = requested_token.as_deref()
+            && response.changed.is_empty()
+            && response.deleted.is_empty()
+            && response.sync_token != previous
+        {
+            // Some Rustical versions return a zero token for an empty change set even though the
+            // collection's DAV:sync-token property still contains the current token. Verify this
+            // otherwise suspicious transition against the authoritative collection property.
+            client
+                .request(GetProperty::new(collection_href, &names::SYNC_TOKEN))
+                .await
+                .ok()
+                .and_then(|property| property.value)
+                .unwrap_or(response.sync_token.clone())
+        } else {
+            response.sync_token.clone()
+        };
+
+        for resource in response.changed {
+            deleted.remove(&resource.href);
+            changed.insert(resource.href, resource.etag);
+        }
+        for href in response.deleted {
+            changed.remove(&href);
+            deleted.insert(href);
+        }
+
+        if response.truncated {
+            requested_token = Some(page_token);
+        } else {
+            break page_token;
+        }
     };
 
-    let changed_versions = response
-        .changed
-        .iter()
-        .map(|resource| ItemVersion {
-            href: resource.href.clone(),
-            etag: resource.etag.clone().into(),
+    let changed_versions = changed
+        .into_iter()
+        .map(|(href, etag)| ItemVersion {
+            href,
+            etag: etag.into(),
         })
-        .collect();
+        .collect::<Vec<_>>();
     Ok(CollectionChanges {
-        new_state: Some(sync_token),
-        changed: response
-            .changed
-            .into_iter()
-            .map(|resource| resource.href)
+        new_state: Some(final_token),
+        changed: changed_versions
+            .iter()
+            .map(|version| version.href.clone())
             .collect(),
         changed_versions,
-        deleted: response.deleted,
+        deleted: deleted.into_iter().collect(),
     })
 }
 
