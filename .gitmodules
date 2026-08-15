@@ -1,6 +1,6 @@
 [submodule "libdav"]
 	path = libdav
-	url = https://git.sr.ht/~whynothugo/libdav
+	url = https://github.com/wrvsrx/libdav.git
 [submodule "libjmap"]
 	path = libjmap
 	url = https://git.sr.ht/~whynothugo/libjmap
