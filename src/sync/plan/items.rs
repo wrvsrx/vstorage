@@ -4,7 +4,7 @@
 
 //! Item fetching logic.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use log::debug;
 
@@ -15,7 +15,7 @@ use crate::{
         Side,
         items::SideState,
         plan::PlanError,
-        status::{ItemState, MappingUid, StatusDatabase},
+        status::{MappingUid, StatusDatabase},
     },
 };
 
@@ -106,6 +106,15 @@ async fn items_via_list(
 
     let prefetched = if let Some(status) = status {
         let mut to_prefetch = Vec::new();
+        let mut status_by_href = if let Some(mapping_uid) = mapping_uid {
+            status
+                .get_all_items(mapping_uid, side)?
+                .into_iter()
+                .map(|state| (state.version.href.clone(), state))
+                .collect::<HashMap<_, _>>()
+        } else {
+            HashMap::new()
+        };
 
         let listed_items = match storage.list_items(collection).await {
             Ok(i) => i,
@@ -116,20 +125,11 @@ async fn items_via_list(
         };
 
         for item_ver in listed_items {
-            if let Some(m) = mapping_uid
-                && let Some(from_status) = status.get_item_by_href(side, &item_ver.href, m)?
-                && from_status.etag(side) == &item_ver.etag
+            if let Some(from_status) = status_by_href.remove(&item_ver.href)
+                && from_status.version.etag == item_ver.etag
             {
                 // Unchanged - use hash from status, no data
-                let version = match side {
-                    Side::A => &from_status.a,
-                    Side::B => &from_status.b,
-                };
-                result.items.push(SideState::unchanged(ItemState {
-                    version: version.clone(),
-                    uid: from_status.uid.clone(),
-                    hash: from_status.hash.clone(),
-                }));
+                result.items.push(SideState::unchanged(from_status));
                 continue;
             }
             to_prefetch.push(item_ver.href);

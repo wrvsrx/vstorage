@@ -178,6 +178,26 @@ impl StatusDatabase {
         Ok(db)
     }
 
+    /// Begin a transaction for a batch of status updates.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StatusError::Sqlite`] if SQLite cannot begin the transaction.
+    pub fn begin_transaction(&self) -> Result<(), StatusError> {
+        self.conn.execute("BEGIN IMMEDIATE")?;
+        Ok(())
+    }
+
+    /// Commit a batch of status updates.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StatusError::Sqlite`] if SQLite cannot commit the transaction.
+    pub fn commit_transaction(&self) -> Result<(), StatusError> {
+        self.conn.execute("COMMIT")?;
+        Ok(())
+    }
+
     /// Idempotent and safe to call more than once.
     ///
     /// In case of interruption during the first initialisation, later attempts will finalise
