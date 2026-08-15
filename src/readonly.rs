@@ -14,7 +14,8 @@ use async_trait::async_trait;
 use crate::{
     CollectionId, ErrorKind, Etag, Href, ItemKind, Result,
     base::{
-        Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Storage,
+        Collection, CollectionChanges, CreateItemOptions, FetchedItem, FetchedProperty, Item,
+        ItemVersion, Storage,
     },
     disco::Discovery,
     property::Property,
@@ -75,6 +76,14 @@ impl<S: Storage> Storage for ReadOnlyStorage<S> {
 
     async fn get_all_items(&self, collection_href: &str) -> Result<Vec<FetchedItem>> {
         self.0.get_all_items(collection_href).await
+    }
+
+    async fn changed_since(
+        &self,
+        collection_href: &str,
+        since_state: Option<&str>,
+    ) -> Result<CollectionChanges> {
+        self.0.changed_since(collection_href, since_state).await
     }
 
     async fn create_item(&self, _: &str, _: &Item, _: CreateItemOptions) -> Result<ItemVersion> {

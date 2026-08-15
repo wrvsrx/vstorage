@@ -7,7 +7,7 @@
 use http::{StatusCode, Uri};
 use libdav::{
     HttpClient, PropertyName, ServiceForUrlError,
-    dav::{GetProperties, ListedResource, WebDavClient, WebDavError},
+    dav::{GetProperties, GetProperty, ListedResource, SyncCollection, WebDavClient, WebDavError},
     names,
     sd::{BootstrapError, DiscoverableService},
 };
@@ -15,7 +15,7 @@ use log::warn;
 
 use crate::{
     CollectionId, CollectionIdError, Error, ErrorKind, ItemKind, Result,
-    base::{CreateItemOptions, FetchedProperty, Item, ItemVersion},
+    base::{CollectionChanges, CreateItemOptions, FetchedProperty, Item, ItemVersion},
     property::Property,
 };
 
@@ -192,6 +192,71 @@ pub(crate) fn join_hrefs(collection_href: &str, item_href: &str) -> String {
     href.push('/');
     href.push_str(item_href);
     href
+}
+
+/// Fetch collection changes using RFC 6578, retrying an expired token as an initial sync.
+pub(crate) async fn changed_since<C: HttpClient>(
+    client: &WebDavClient<C>,
+    collection_href: &str,
+    sync_token: Option<&str>,
+) -> Result<CollectionChanges> {
+    let response = match client
+        .request(SyncCollection::new(collection_href, sync_token))
+        .await
+    {
+        Ok(response) => response,
+        Err(WebDavError::PreconditionFailed(precondition))
+            if *precondition.property_name() == names::VALID_SYNC_TOKEN =>
+        {
+            client
+                .request(SyncCollection::new(collection_href, None))
+                .await?
+        }
+        Err(WebDavError::BadStatusCode(StatusCode::NOT_FOUND)) => {
+            return Err(ErrorKind::DoesNotExist.into());
+        }
+        Err(WebDavError::BadStatusCode(StatusCode::FORBIDDEN | StatusCode::NOT_IMPLEMENTED)) => {
+            return Err(ErrorKind::Unavailable.into());
+        }
+        Err(error) => return Err(error.into()),
+    };
+
+    let sync_token = if let Some(previous) = sync_token
+        && response.changed.is_empty()
+        && response.deleted.is_empty()
+        && response.sync_token != previous
+    {
+        // Some Rustical versions return a zero token for an empty change set even though the
+        // collection's DAV:sync-token property still contains the current token. Verify this
+        // otherwise suspicious transition against the authoritative collection property.
+        client
+            .request(GetProperty::new(collection_href, &names::SYNC_TOKEN))
+            .await
+            .ok()
+            .and_then(|property| property.value)
+            .unwrap_or(response.sync_token.clone())
+    } else {
+        response.sync_token.clone()
+    };
+
+    let changed_versions = response
+        .changed
+        .iter()
+        .map(|resource| ItemVersion {
+            href: resource.href.clone(),
+            etag: resource.etag.clone().into(),
+        })
+        .collect();
+    Ok(CollectionChanges {
+        new_state: Some(sync_token),
+        changed: response
+            .changed
+            .into_iter()
+            .map(|resource| resource.href)
+            .collect(),
+        changed_versions,
+        deleted: response.deleted,
+    })
 }
 
 /// Returns false if a resource name has any reserved characters.

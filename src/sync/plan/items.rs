@@ -163,8 +163,38 @@ async fn items_via_synctoken(
     let mut result = ItemsForCollectionResult::new(true);
     result.new_sync_token = changes.new_state;
 
-    if !changes.changed.is_empty() {
-        let fetched = storage.get_many_items(changes.changed.clone()).await?;
+    let mut to_fetch = changes.changed.clone();
+    if let (Some(status), Some(mapping_uid)) = (status, mapping_uid)
+        && !changes.changed_versions.is_empty()
+    {
+        let versions_by_href = changes
+            .changed_versions
+            .iter()
+            .map(|version| (&version.href, &version.etag))
+            .collect::<HashMap<_, _>>();
+        let status_by_href = status
+            .get_all_items(mapping_uid, side)?
+            .into_iter()
+            .map(|state| (state.version.href.clone(), state))
+            .collect::<HashMap<_, _>>();
+        to_fetch.retain(|href| {
+            let Some(etag) = versions_by_href.get(href) else {
+                return true;
+            };
+            let Some(state) = status_by_href.get(href) else {
+                return true;
+            };
+            if state.version.etag == **etag {
+                result.items.push(SideState::unchanged(state.clone()));
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    if !to_fetch.is_empty() {
+        let fetched = storage.get_many_items(to_fetch).await?;
         result
             .items
             .extend(fetched.into_iter().map(SideState::from_fetched));

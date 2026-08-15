@@ -23,7 +23,8 @@ use libdav::{
 use crate::{
     CollectionId, Error, ErrorKind, Etag, Href, ItemKind, Result,
     base::{
-        Collection, CreateItemOptions, FetchedItem, FetchedProperty, Item, ItemVersion, Storage,
+        Collection, CollectionChanges, CreateItemOptions, FetchedItem, FetchedProperty, Item,
+        ItemVersion, Storage,
     },
     dav::{
         self, DiscoveryMode, collection_href_for_item, collection_id_for_href, discover_context,
@@ -245,6 +246,14 @@ impl<C: HttpClient> Storage for CardDavStorage<C> {
             .await?
             .resources;
         parse_list_items(response)
+    }
+
+    async fn changed_since(
+        &self,
+        collection_href: &str,
+        since_state: Option<&str>,
+    ) -> Result<CollectionChanges> {
+        dav::changed_since(&self.client, collection_href, since_state).await
     }
 
     async fn get_item(&self, href: &str) -> Result<(Item, Etag)> {

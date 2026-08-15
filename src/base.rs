@@ -273,6 +273,11 @@ pub struct CollectionChanges {
     pub new_state: Option<String>,
     /// Items that were created or updated since the previous state.
     pub changed: Vec<Href>,
+    /// Versions reported for changed items, when the backend provides them.
+    ///
+    /// Each entry also appears in `changed`. This lets the planner avoid downloading resources
+    /// whose reported ETag still matches its local status during an initial token bootstrap.
+    pub changed_versions: Vec<ItemVersion>,
     /// Items that were deleted since the previous state.
     pub deleted: Vec<Href>,
 }

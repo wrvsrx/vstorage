@@ -334,6 +334,7 @@ where
                         .into_iter()
                         .map(|r| href_for_item(collection, &r.id))
                         .collect(),
+                    changed_versions: Vec::new(),
                     deleted: Vec::new(),
                 })
             }
@@ -381,6 +382,7 @@ where
                         .into_iter()
                         .map(|id| href_for_item(collection, &id))
                         .collect(),
+                    changed_versions: Vec::new(),
                     deleted: all_deleted
                         .into_iter()
                         .map(|id| href_for_item(collection, &id))
